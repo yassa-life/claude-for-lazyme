@@ -91,6 +91,11 @@ button:disabled { background: var(--color-paper-3); border-color: var(--color-ru
 .tool-state { flex: none; margin-left: auto; font-size: var(--text-xs); color: var(--color-machine); }
 .tool-state.bad { color: var(--color-bad); }
 .block { color: var(--color-ink); max-height: 320px; overflow: auto; margin: var(--space-2xs) 0; padding: var(--space-sm); border: 1px solid var(--color-rule); border-radius: var(--radius-control); background: var(--color-paper-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.file { overflow-wrap: anywhere; }
+.diff { padding-inline: 0; }
+.diff > div { min-height: 1.5em; padding-inline: var(--space-sm); }
+.diff .del { background: var(--color-bad-soft); }
+.diff .add { background: var(--color-ok-soft); }
 .note { color: var(--color-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .note.bad { color: var(--color-bad); }
 .working { color: var(--color-machine); }

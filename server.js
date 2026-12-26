@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const IMAGE = /^image\/(png|jpeg|gif|webp)$/;
 
 const FILES = {
-  '/': 'public/index.html', '/app.js': 'public/app.js', '/group.js': 'public/group.js', '/style.css': 'public/style.css', '/tokens.css': 'public/tokens.css',
+  '/': 'public/index.html', '/app.js': 'public/app.js', '/group.js': 'public/group.js', '/diff.js': 'public/diff.js', '/style.css': 'public/style.css', '/tokens.css': 'public/tokens.css',
   '/marked.js': 'node_modules/marked/lib/marked.esm.js', '/purify.js': 'node_modules/dompurify/dist/purify.es.mjs',
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };

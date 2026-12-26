@@ -1,4 +1,5 @@
 import DOMPurify from './purify.js';
+import { changeOf } from './diff.js';
 import { groupOf } from './group.js';
 import { marked } from './marked.js';
 
@@ -167,6 +168,13 @@ const nice = name => name.replace(/^mcp__(.+?)__/, (_, s) => `${s.replace(/_/g, 
 const inputText = input => typeof input.command === 'string' ? input.command
   : Object.entries(input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}`).join('\n');
 
+function inputView(name, input) {
+  const c = changeOf(name, input);
+  if (!c) return [el('pre', { className: 'block' }, inputText(input))];
+  return [el('p', { className: 'code file' }, c.file), c.note && el('p', { className: 'note' }, c.note),
+    el('div', { className: 'block code diff' }, c.lines.map(([mark, line]) => el('div', { className: { '-': 'del', '+': 'add' }[mark] ?? '' }, `${mark} ${line}`)))];
+}
+
 function nodesFor(m) {
   if (shown.has(m.uuid)) return [];
   shown.add(m.uuid);
@@ -176,7 +184,7 @@ function nodesFor(m) {
     else if (b.t === 'note') out.push(el('p', { className: 'note' }, b.text));
     else if (b.t === 'image') out.push(el('p', { className: 'note user' }, 'Image attached'));
     else if (b.t === 'tool') {
-      const body = el('div', {}, el('pre', { className: 'block' }, inputText(b.input)));
+      const body = el('div', {}, inputView(b.name, b.input));
       const state = el('span', { className: 'tool-state' });
       tools.set(b.id, { body, state });
       out.push(el('details', { className: 'tool' }, el('summary', {}, el('span', { className: 'tool-name' }, nice(b.name)), el('span', { className: 'tool-sum' }, summary(b.input)), state), body));
@@ -305,7 +313,7 @@ function approval(p, total) {
   const note = el('input', { type: 'text', placeholder: plan ? 'What should change? (optional)' : 'Tell Claude what to do instead (optional)', 'aria-label': plan ? 'What should change' : 'Tell Claude what to do instead' });
   return el('section', { className: 'ask', 'aria-label': 'Needs your approval' },
     el('h3', {}, plan ? 'Approve this plan?' : p.title ?? `Allow ${nice(p.name)}?`),
-    plan && p.input.plan ? md(p.input.plan) : el('pre', { className: 'block' }, inputText(p.input)),
+    plan && p.input.plan ? md(p.input.plan) : inputView(p.name, p.input),
     p.reason && el('p', { className: 'note' }, p.reason),
     note,
     el('div', { className: 'actions' },

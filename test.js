@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { Chats, cleanEnv } from './chat.js';
+import { changeOf, diffLines } from './public/diff.js';
 import { groupOf } from './public/group.js';
 import { createApp } from './server.js';
 import { mergeSessions, projectOf, readLive, slim } from './sessions.js';
@@ -66,6 +67,32 @@ describe('status', { concurrency: true }, () => {
     const [b] = slim({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'y'.repeat(9000) }] } }).blocks;
     assert.ok(b.text.length < 4100);
     assert.deepEqual(slim({ type: 'user', message: { content: '<task-notification>\n<summary>Build done</summary>\n</task-notification>' } }).blocks, [{ t: 'note', text: 'Build done' }]);
+  });
+});
+
+describe('file comparison', { concurrency: true }, () => {
+  const show = (a, b) => diffLines(a, b).map(([m, s]) => m + s);
+  test('marks only the lines that changed', () => {
+    assert.deepEqual(show('a\nb\nc', 'a\nB\nnew\nc'), [' a', '-b', '+B', '+new', ' c']);
+    assert.deepEqual(show('a\nb\nc\nd', 'b\nx\nd'), ['-a', ' b', '-c', '+x', ' d']);
+    assert.deepEqual(show('same\nsame', 'same'), [' same', '-same']);
+    assert.deepEqual(show('', 'x'), ['+x']);
+  });
+
+  test('both sides can always be rebuilt, including very large edits', () => {
+    const line = i => String((i * 7919) % 13);
+    for (const [n, m] of [[0, 5], [40, 55], [1200, 1100]]) {
+      const a = Array.from({ length: n }, (_, i) => line(i)).join('\n'), b = Array.from({ length: m }, (_, i) => line(i * 3 + 1)).join('\n');
+      const d = diffLines(a, b);
+      assert.equal(d.filter(([k]) => k !== '+').map(([, s]) => s).join('\n'), a);
+      assert.equal(d.filter(([k]) => k !== '-').map(([, s]) => s).join('\n'), b);
+    }
+  });
+
+  test('only file edits get a comparison', () => {
+    assert.equal(changeOf('Bash', { command: 'ls' }), null);
+    assert.equal(changeOf('Edit', { file_path: 'x' }), null);
+    assert.deepEqual(changeOf('Write', { file_path: 'x', content: 'a\n' }).lines, [['+', 'a']]);
   });
 });
 
