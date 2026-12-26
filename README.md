@@ -8,6 +8,8 @@ It reads the sessions Claude Code already keeps on your computer and shows which
 
 - Filter by Needs you, Running, Finished or All, with live counts
 - Sessions grouped by project folder, with search and pinned projects
+- Archive finished sessions to tidy the list, and restore them any time
+- Red and green file comparisons when Claude wants to edit a file
 - Git branch and unsaved changes, plus buttons to open the folder or VS Code
 - Chat: approve or deny tools, answer questions, review plans, paste images, run slash commands, switch model and permission mode
 - Optional desktop alerts when a session starts waiting for you
