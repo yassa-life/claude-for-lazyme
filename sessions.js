@@ -44,7 +44,7 @@ export const openElsewhere = (liveEntries = [], ours) => liveEntries.some(e => !
 
 export function mergeSessions(saved, live, chats) {
   const rows = new Map();
-  const add = (id, base) => {
+  const add = (id, { archived, ...base }) => {
     const entries = live.get(id) ?? [];
     const chat = chats.get(id);
     const elsewhere = openElsewhere(entries, !!chat);
@@ -55,14 +55,15 @@ export function mergeSessions(saved, live, chats) {
       waitingFor: chat ? undefined : entries.find(e => e.waitingFor)?.waitingFor,
       link: entries.find(e => e.link)?.link,
       pending: chat?.pending.size ?? 0,
+      // Never hide a session that is working or waiting.
+      archived: !!archived && status === 'idle' && !chat?.pending.size,
     });
   };
   for (const s of saved) {
-    if (s.archived) continue;
-    add(s.sessionId, { title: s.customTitle ?? s.summary ?? 'Untitled', cwd: s.cwd, branch: s.gitBranch, modified: s.lastModified });
+    add(s.sessionId, { archived: s.archived, title: s.customTitle ?? s.summary ?? 'Untitled', cwd: s.cwd, branch: s.gitBranch, modified: s.lastModified });
   }
   // Brand-new sessions have no transcript yet.
-  for (const [id, entries] of live) if (!rows.has(id) && !saved.some(s => s.sessionId === id)) add(id, { title: entries[0].name ?? 'New session', cwd: entries[0].cwd, modified: entries[0].startedAt ?? 0 });
+  for (const [id, entries] of live) if (!rows.has(id)) add(id, { title: entries[0].name ?? 'New session', cwd: entries[0].cwd, modified: entries[0].startedAt ?? 0 });
   for (const [id, c] of chats) if (!rows.has(id)) add(id, { title: c.title, cwd: c.cwd, modified: c.startedAt });
   return [...rows.values()].sort((a, b) => b.modified - a.modified);
 }

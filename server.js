@@ -1,3 +1,4 @@
+import { archiveSession, unarchiveSession } from '@anthropic-ai/claude-agent-sdk';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -125,6 +126,12 @@ export function createApp({ token, port, take = snapshot, chatOptions } = {}) {
       const title = text(b.title, 200).trim();
       if (!title) throw new UserError('Write a name first.');
       await chats.rename(row(b.id).id, title);
+      await refresh();
+    },
+    async '/api/archive'(b) {
+      const r = row(b.id);
+      if (b.archived === true && (r.status !== 'idle' || r.pending)) throw new UserError('This session is still working. Archive it when it has finished.');
+      await (b.archived === true ? archiveSession : unarchiveSession)(r.id);
       await refresh();
     },
     async '/api/fork'(b) {

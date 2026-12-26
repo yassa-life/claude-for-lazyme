@@ -18,6 +18,7 @@ let filter = load('filter', 'all');
 let pins = new Set(load('pins', []));
 let folded = new Set(load('folded', []));
 let expanded = new Set();
+let showArchived = false;
 let seen = load('seen', null) ?? { base: Date.now(), at: {} };
 let catalog = load('catalog', { models: [], commands: [] });
 let needing = null;
@@ -73,7 +74,7 @@ const stateOf = s => groupOf(s, seenAt(s));
 // ---------- session list
 function statusText(s, g) {
   if (g === 'needs') return s.pending ? 'Waiting for your answer' : { 'permission prompt': 'Waiting for approval', 'input needed': 'Has a question' }[s.waitingFor] ?? 'Waiting for you';
-  return { running: 'Running', finished: 'Finished' }[g] ?? '';
+  return s.archived ? 'Archived' : { running: 'Running', finished: 'Finished' }[g] ?? '';
 }
 function row(s, showProject) {
   const g = stateOf(s);
@@ -92,7 +93,9 @@ function toggle(set, key, name) { set.has(key) ? set.delete(key) : set.add(key);
 function drawList() {
   if (!sessions) return;
   const focus = document.activeElement?.dataset?.key;
-  const found = sessions.filter(matches);
+  const matching = sessions.filter(matches);
+  const found = matching.filter(s => !s.archived);
+  const archived = matching.filter(s => s.archived);
   const by = { needs: [], running: [], finished: [], idle: [] };
   for (const s of found) by[stateOf(s)].push(s);
 
@@ -123,6 +126,9 @@ function drawList() {
       open && !searching && p.items.length > SHOWN && el('button', { className: 'group-tool quiet', 'data-key': `more:${p.key}`, onclick: () => toggle(expanded, p.key) }, all ? 'Show fewer' : `Show ${p.items.length - SHOWN} more`)));
   }
   if (!out.length) out.push(el('p', { className: 'empty' }, $('search').value.trim() ? 'No sessions match this search.' : { needs: 'Nothing is waiting for you.', running: 'Nothing is running.', finished: 'No newly finished sessions.' }[filter] ?? 'No sessions yet. Start one with New session.'));
+  if (archived.length && filter === 'all') out.push(el('section', { className: 'group' },
+    el('button', { className: 'group-tool quiet', 'data-key': 'archived', 'aria-expanded': String(showArchived), onclick: () => { showArchived = !showArchived; drawList(); } }, `${showArchived ? 'Hide' : 'Show'} ${archived.length} archived`),
+    showArchived && archived.map(s => row(s, true))));
   $('list').replaceChildren(...out);
   if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
@@ -288,6 +294,7 @@ function drawHead() {
     el('div', { className: 'actions' },
       s.link && el('a', { className: 'button', href: s.link }, 'Open in Claude app'),
       !s.elsewhere && el('button', { onclick: act(async () => { const title = prompt('Rename session', s.title); if (title?.trim()) await api('rename', { id: s.id, title }); }) }, 'Rename'),
+      (s.archived || g === 'finished' || g === 'idle') && el('button', { onclick: act(() => api('archive', { id: s.id, archived: !s.archived })) }, s.archived ? 'Restore' : 'Archive'),
       el('button', { onclick: copy }, 'Continue as a copy'),
       s.cwd && el('button', { onclick: act(() => api('open-folder', { dir: s.cwd })) }, 'Open folder'),
       s.cwd && el('a', { className: 'button', href: `vscode://file/${encodeURI(s.cwd.replace(/\\/g, '/'))}` }, 'VS Code')));

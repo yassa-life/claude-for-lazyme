@@ -42,9 +42,12 @@ describe('status', { concurrency: true }, () => {
     assert.equal((await readLive(join(dir, 'gone'))).size, 0);
   });
 
-  test('merge hides archived, marks foreign live sessions, and trusts our own state', () => {
+  test('merge flags archived, marks foreign live sessions, and trusts our own state', () => {
     const live = new Map([[ID, [{ status: 'busy' }]]]);
-    assert.equal(mergeSessions([saved({ archived: true })], live, new Map()).length, 0);
+    const archived = (l, c = new Map()) => mergeSessions([saved({ archived: true })], l, c)[0].archived;
+    assert.equal(archived(new Map()), true);
+    assert.equal(archived(live), false);
+    assert.equal(archived(new Map(), new Map([[ID, { busy: false, pending: new Map([['r', {}]]) }]])), false);
     const [foreign] = mergeSessions([saved()], live, new Map());
     assert.deepEqual([foreign.status, foreign.elsewhere], ['busy', true]);
     const chats = new Map([[ID, { busy: false, pending: new Map([['r', {}]]) }]]);
@@ -182,7 +185,7 @@ describe('server guard', () => {
   });
 
   test('blocks other hosts, origins and missing tokens; validates folders', async () => {
-    const { server, refresh } = createApp({ token, port, take: async () => [{ id: ID, cwd: process.cwd(), title: 'One' }] });
+    const { server, refresh } = createApp({ token, port, take: async () => [{ id: ID, cwd: process.cwd(), title: 'One', status: 'busy' }] });
     await new Promise(r => server.listen(port, '127.0.0.1', r));
     try {
       await refresh();
@@ -214,8 +217,9 @@ describe('server guard', () => {
         post('/api/mode', { id: ID, mode: 'bypassPermissions' }),
         post('/api/send', { id: ID, text: '', images: [{ type: 'image/svg+xml', data: 'AAAA' }] }),
         post('/api/answer', { id: 'x' }),
+        post('/api/archive', { id: ID, archived: true }),
       ]);
-      assert.deepEqual(bad.map(b => b.code), [400, 400, 400, 400, 400, 400]);
+      assert.deepEqual(bad.map(b => b.code), [400, 400, 400, 400, 400, 400, 400]);
       const trust = await post('/api/send', { cwd: tmpdir(), text: 'x' });
       assert.ok(JSON.parse(trust.body).needsTrust);
       const chat = await call('/api/chat?id=' + ID, { headers: good });
