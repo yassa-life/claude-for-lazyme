@@ -1,0 +1,25 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Console (deal 1/3, seed minimal-local-app-manage-4a1b·daa03fc6·2026-12-24·r0)
+ * nav: sidebar (many sessions) · signature: the needs-you queue, amber for a person and blue for the machine · states: loading, empty, error, full · faces: system, so nothing loads from the network */
+:root {
+  color-scheme: light dark;
+  --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem;
+  --font-body: "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-code: "Cascadia Code", Consolas, ui-monospace, monospace;
+  --radius-card: 10px; --radius-control: 6px;
+  --dur-micro: 120ms; --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --color-paper: oklch(98.5% 0.003 250); --color-paper-2: oklch(95.5% 0.005 250); --color-paper-3: oklch(92.5% 0.006 250);
+  --color-ink: oklch(23% 0.012 250); --color-ink-2: oklch(36% 0.012 250); --color-muted: oklch(48% 0.012 250);
+  --color-rule: oklch(88% 0.007 250); --color-rule-2: oklch(64% 0.012 250);
+  --color-accent: oklch(82% 0.15 80); --color-accent-ink: oklch(20% 0.04 75); --color-accent-soft: oklch(95% 0.045 85); --color-person: oklch(47% 0.11 70);
+  --color-machine: oklch(47% 0.13 250); --color-ok: oklch(45% 0.11 150); --color-bad: oklch(50% 0.18 25); --color-focus: oklch(47% 0.13 250);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: oklch(17% 0.008 250); --color-paper-2: oklch(21% 0.009 250); --color-paper-3: oklch(26% 0.01 250);
+    --color-ink: oklch(95% 0.005 250); --color-ink-2: oklch(83% 0.008 250); --color-muted: oklch(71% 0.01 250);
+    --color-rule: oklch(31% 0.01 250); --color-rule-2: oklch(52% 0.012 250);
+    --color-accent-soft: oklch(27% 0.045 80); --color-person: oklch(82% 0.15 80);
+    --color-machine: oklch(77% 0.12 245); --color-ok: oklch(76% 0.15 150); --color-bad: oklch(72% 0.16 25); --color-focus: oklch(82% 0.15 80);
+  }
+}
