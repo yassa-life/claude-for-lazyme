@@ -15,6 +15,63 @@
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>
+  <Style x:Key="Primary" TargetType="Button">
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Button">
+        <Border x:Name="B" Background="{DynamicResource Action}" BorderBrush="Transparent" BorderThickness="2" CornerRadius="6" Padding="16,7"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.9"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="PickerItem" TargetType="ComboBoxItem">
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ComboBoxItem">
+        <Border x:Name="B" Background="Transparent" CornerRadius="4" Padding="10,5"><ContentPresenter/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Picker" TargetType="ComboBox">
+    <Setter Property="Width" Value="160"/>
+    <Setter Property="Margin" Value="0,0,8,6"/>
+    <Setter Property="MaxDropDownHeight" Value="360"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="ItemContainerStyle" Value="{StaticResource PickerItem}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ComboBox">
+        <Grid>
+          <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+          </ToggleButton>
+          <Border x:Name="B" IsHitTestVisible="False" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="10,6">
+            <DockPanel>
+              <Path DockPanel.Dock="Right" Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource Muted}" StrokeThickness="1.5" VerticalAlignment="Center" Margin="8,2,0,0"/>
+              <TextBlock Text="{TemplateBinding SelectionBoxItem}" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+          </Border>
+          <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+            <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="4" Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+            </Border>
+          </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
   <Style x:Key="RowStyle" TargetType="ListBoxItem">
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="ToolTip" Value="{Binding Hint}"/>
@@ -32,10 +89,12 @@
               <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
               <TextBlock Text="{Binding Where}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
               <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" Visibility="{Binding DetailShown}"/>
+              <TextBlock Text="{Binding Kinds}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding KindsShown}"/>
             </StackPanel>
             <StackPanel Grid.Column="2" Margin="16,0,0,0">
               <TextBlock Text="{Binding Status}" HorizontalAlignment="Right"/>
-              <TextBlock Text="{Binding Tokens}" Foreground="{DynamicResource Muted}" HorizontalAlignment="Right" Margin="0,1,0,0"/>
+              <TextBlock Text="{Binding Tokens}" HorizontalAlignment="Right" Margin="0,1,0,0"/>
+              <TextBlock Text="{Binding Models}" Foreground="{DynamicResource Muted}" HorizontalAlignment="Right" Margin="0,1,0,0"/>
             </StackPanel>
           </Grid>
         </Border>

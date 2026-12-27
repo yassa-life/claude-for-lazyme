@@ -18,7 +18,7 @@ using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Agent Tracker")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 public class Row
 {
@@ -29,11 +29,14 @@ public class Row
     public string Detail { get; set; }
     public string Status { get; set; }
     public string Tokens { get; set; }
+    public string Kinds { get; set; }
+    public string Models { get; set; }
     public string Agent { get; set; }
     public string Hint { get; set; }
+    public Visibility KindsShown { get { return Kinds == null ? Visibility.Collapsed : Visibility.Visible; } }
     public Visibility DetailShown { get { return Detail == null ? Visibility.Collapsed : Visibility.Visible; } }
     // Also what a screen reader says for the row.
-    public override string ToString() { return string.Join(", ", new[] { Title, Status, Where, Detail, Tokens }.Where(x => !string.IsNullOrEmpty(x))); }
+    public override string ToString() { return string.Join(", ", new[] { Title, Status, Where, Detail, Tokens, Kinds, Models }.Where(x => !string.IsNullOrEmpty(x))); }
 }
 
 public class Bar
@@ -52,12 +55,13 @@ static class Program
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     static Application app;
-    static Window dash, widget;
+    static Window dash, widget, preview;
     static Forms.NotifyIcon tray;
     static View view;
     static State? filter;
     static int range;
-    static bool light = true, quitting;
+    static readonly string[] picks = new string[3]; // chosen app, project and model, null for all
+    static bool light = true, quitting, filling;
     static readonly ObservableCollection<Row> rows = new ObservableCollection<Row>();
     static Forms.ToolStripMenuItem showWidget, onTop, autoStart;
 
@@ -110,8 +114,8 @@ static class Program
         if (now == light && !force) return;
         light = now;
         var c = light
-            ? new[] { "Page", "#f9f9f9", "Card", "#ffffff", "Ink", "#191919", "Muted", "#666666", "Line", "#e7e7e7", "Hover", "#eeeeee", "Accent", "#257de0", "NeedsYou", "#f47230", "Faint", "#a8a8a8" }
-            : new[] { "Page", "#0b0b0b", "Card", "#191919", "Ink", "#efefef", "Muted", "#9c9c9c", "Line", "#303030", "Hover", "#262626", "Accent", "#338ced", "NeedsYou", "#e76624", "Faint", "#6a6a6a" };
+            ? new[] { "Page", "#f9f9f9", "Card", "#ffffff", "Ink", "#191919", "Muted", "#666666", "Line", "#e7e7e7", "Hover", "#eeeeee", "Accent", "#257de0", "Action", "#1b64be", "NeedsYou", "#f47230", "Faint", "#a8a8a8" }
+            : new[] { "Page", "#0b0b0b", "Card", "#191919", "Ink", "#efefef", "Muted", "#9c9c9c", "Line", "#303030", "Hover", "#262626", "Accent", "#338ced", "Action", "#1b64be", "NeedsYou", "#e76624", "Faint", "#6a6a6a" };
         for (int i = 0; i < c.Length; i += 2) app.Resources[c[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(c[i + 1]));
         if (dash != null) TitleBar();
     }
@@ -135,17 +139,21 @@ static class Program
     }
     static Row ToRow(Session s)
     {
-        string project = s.Cwd == null ? null : s.Cwd.Contains(@"\scratch-workspaces\") ? "Scratch" : Path.GetFileName(s.Cwd.TrimEnd('\\', '/'));
+        var t = s.Spent;
+        string open = s.Link != null ? "Double-click to open in Claude" : s.Cwd != null ? "Double-click to open the folder" : null;
         return new Row
         {
             Source = s, State = s.State, Title = s.Title, Agent = s.Agent, Detail = s.Detail,
-            Where = string.Join("  ·  ", new[] { s.Agent, project, Ago(s.LastActive) }.Where(x => !string.IsNullOrEmpty(x))),
+            Where = string.Join("  ·  ", new[] { s.Agent, s.Project, Ago(s.LastActive) }.Where(x => !string.IsNullOrEmpty(x))),
             Status = s.State == State.NeedsYou ? "Needs you" + (s.Waiting == null ? "" : ": " + (s.Waiting.Length > 40 ? s.Waiting.Substring(0, 40) + "…" : s.Waiting)) : s.State.ToString(),
-            Tokens = s.Tokens > 0 ? Compact(s.Tokens) + " tokens" : "",
-            Hint = s.Link != null ? "Double-click to open in Claude" : s.Cwd != null ? "Double-click to open the folder" : null
+            Tokens = t.Total > 0 ? Compact(t.Total) + " tokens" : "",
+            Kinds = t.Total > 0 ? string.Join("  ·  ", Kinds(t).Select(k => k.Name + " " + k.Value)) : null,
+            Models = t.Models.Count == 0 ? "" : t.Models[0].Name + (t.Models.Count > 1 ? " +" + (t.Models.Count - 1) : ""),
+            Hint = string.Join("\n", Bars(t.Models).Select(b => b.Exact).Concat(new[] { open }).Where(x => x != null))
         };
     }
     static Bar ToBar(string name, long n, long max) { return new Bar { Name = name, Value = Compact(n), Exact = name + ": " + n.ToString("N0") + " tokens", Share = max == 0 ? 0 : (double)n / max }; }
+    static List<Bar> Kinds(Totals t) { return new List<Bar> { ToBar("New input", t.In, 0), ToBar("Read from cache", t.CacheRead, 0), ToBar("Written to cache", t.CacheWrite, 0), ToBar("Output", t.Out, 0) }; }
     static List<Bar> Bars(List<Slice> s) { return s.Select(x => ToBar(x.Name, x.Total, s[0].Total)).ToList(); }
 
     // Changes only what differs, so the list keeps its scroll position and tooltips stay open.
@@ -176,39 +184,61 @@ static class Program
         int needs = view.Count(State.NeedsYou), working = view.Count(State.Working);
         if (dash.IsVisible)
         {
+            Options("ByApp", 0, "All apps", view.Sessions.Select(s => s.Agent));
+            Options("ByProject", 1, "All projects", view.Sessions.Select(s => s.Project));
+            Options("WithModel", 2, "All models", view.Periods[3].Models.Select(m => m.Name));
+            var chats = view.Sessions.Where(s => Picked(0, s.Agent) && Picked(1, s.Project) && (picks[2] == null || s.Spent.Models.Any(m => m.Name == picks[2]))).ToList();
             foreach (RadioButton b in Find<Panel>(dash, "Filters").Children)
             {
                 var f = (State?)b.Tag;
-                b.Content = (f == null ? "All" : f == State.NeedsYou ? "Needs you" : f.ToString()) + "  " + (f == null ? view.Sessions.Count : view.Count(f.Value));
+                b.Content = (f == null ? "All" : f == State.NeedsYou ? "Needs you" : f.ToString()) + "  " + chats.Count(s => f == null || s.State == f);
             }
             // Newest first, with the ones that need you on top.
-            Fill(rows, view.Sessions.Where(s => filter == null || s.State == filter).OrderByDescending(s => s.State).Select(ToRow).ToList());
+            Fill(rows, chats.Where(s => filter == null || s.State == filter).OrderByDescending(s => s.State).Select(ToRow).ToList());
             var empty = Find<TextBlock>(dash, "Empty");
-            empty.Text = filter == State.NeedsYou ? "Nothing needs you right now." : filter == State.Working ? "No agent is working right now." : "No agent sessions found on this computer.";
+            bool all = picks.All(p => p == null);
+            empty.Text = !all ? "No chats match these filters." : filter == State.NeedsYou ? "Nothing needs you right now." : filter == State.Working ? "No agent is working right now." : "No agent sessions found on this computer.";
             empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            var t = view.Periods[range];
+            var t = all ? view.Periods[range] : Scanner.Sum(view.Uses.Where(u => u.At >= Scanner.Since(range) && Picked(0, u.Agent) && Picked(1, u.Project) && Picked(2, u.Model)));
+            Find<TextBlock>(dash, "TotalNote").Text = all ? "tokens" : "tokens matching your filters";
             var total = Find<TextBlock>(dash, "Total");
             total.Text = Compact(t.Total); total.ToolTip = t.Total.ToString("N0") + " tokens";
-            Fill(Find<ItemsControl>(dash, "Kinds"), new List<Bar> { ToBar("New input", t.In, 0), ToBar("Read from cache", t.CacheRead, 0), ToBar("Written to cache", t.CacheWrite, 0), ToBar("Output", t.Out, 0) });
+            Fill(Find<ItemsControl>(dash, "Kinds"), Kinds(t));
             Fill(Find<ItemsControl>(dash, "ByProvider"), Bars(t.Providers));
             Fill(Find<ItemsControl>(dash, "ByModel"), Bars(t.Models));
             Fill(Find<ItemsControl>(dash, "ByAgent"), Bars(t.Agents));
             Problem(view.Problems.Count == 0 ? "" : "Could not read everything. " + string.Join("  ", view.Problems.Take(3)));
+            FillWidget(preview, needs, working);
         }
-        if (widget.IsVisible)
-        {
-            var today = DateTime.Today.ToUniversalTime().Ticks;
-            Find<TextBlock>(widget, "Needs").Text = needs.ToString();
-            Find<TextBlock>(widget, "Working").Text = working.ToString();
-            Find<TextBlock>(widget, "Finished").Text = view.Sessions.Count(s => s.State == State.Finished && s.LastActive >= today).ToString();
-            Find<ItemsControl>(widget, "Active").ItemsSource = view.Sessions.Where(s => s.State != State.Finished).OrderByDescending(s => s.State).Take(5).Select(ToRow).ToList();
-            Find<TextBlock>(widget, "Today").Text = Compact(view.Periods[0].Total);
-            Fill(Find<ItemsControl>(widget, "Providers"), Bars(view.Periods[0].Providers.Take(4).ToList()));
-        }
+        if (widget.IsVisible) FillWidget(widget, needs, working);
         tray.Text = "Agent Tracker: " + needs + " need you, " + working + " working";
     }
 
+    static void FillWidget(Window w, int needs, int working)
+    {
+        Find<TextBlock>(w, "Needs").Text = needs.ToString();
+        Find<TextBlock>(w, "Working").Text = working.ToString();
+        Find<TextBlock>(w, "Finished").Text = view.Sessions.Count(s => s.State == State.Finished && s.LastActive >= Scanner.Since(0)).ToString();
+        Find<ItemsControl>(w, "Active").ItemsSource = view.Sessions.Where(s => s.State != State.Finished).OrderByDescending(s => s.State).Take(5).Select(ToRow).ToList();
+        Find<TextBlock>(w, "Today").Text = Compact(view.Periods[0].Total);
+        Fill(Find<ItemsControl>(w, "Providers"), Bars(view.Periods[0].Providers.Take(4).ToList()));
+    }
+
     // ---- dashboard
+
+    static bool Picked(int i, string value) { return picks[i] == null || string.Equals(picks[i], value, StringComparison.OrdinalIgnoreCase); }
+
+    static void Options(string name, int i, string all, IEnumerable<string> values)
+    {
+        var box = Find<ComboBox>(dash, name);
+        var now = new[] { all }.Concat(values.Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(v => v, StringComparer.OrdinalIgnoreCase)).ToList();
+        var old = box.ItemsSource as List<string>;
+        if (box.IsDropDownOpen || old != null && old.SequenceEqual(now)) return;
+        filling = true; // putting the choice back is not a new choice
+        box.ItemsSource = now;
+        box.SelectedIndex = picks[i] == null ? 0 : now.FindIndex(v => Picked(i, v));
+        filling = false;
+    }
 
     static void Tabs<T>(string panel, IEnumerable<KeyValuePair<string, T>> tabs, Action<T> pick)
     {
@@ -225,6 +255,30 @@ static class Program
 
     static void SetUpDashboard()
     {
+        Tabs<string>("Pages", new[] { new KeyValuePair<string, string>("Chats", "ChatsPage"), new KeyValuePair<string, string>("Desktop widget", "WidgetPage") }, page =>
+        {
+            foreach (var p in new[] { "ChatsPage", "WidgetPage" }) Find<UIElement>(dash, p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+            ShowOptions();
+        });
+        var boxes = new[] { "ByApp", "ByProject", "WithModel" };
+        for (int n = 0; n < boxes.Length; n++)
+        {
+            int i = n;
+            var box = Find<ComboBox>(dash, boxes[i]);
+            box.SelectionChanged += (s, e) => { if (filling) return; picks[i] = box.SelectedIndex <= 0 ? null : (string)box.SelectedItem; rows.Clear(); Refresh(); };
+        }
+        // The preview is a second copy of the widget's content, so both always look the same.
+        preview = (Window)Xaml("Widget.xaml");
+        var look = (UIElement)preview.Content;
+        preview.Content = null;
+        Find<Border>(dash, "Preview").Child = look;
+        Find<Button>(dash, "AddWidget").Click += (s, e) => ToggleWidget();
+        // Not Click: a screen reader changes the box without one.
+        CheckBox up = Find<CheckBox>(dash, "WidgetOnTop"), auto = Find<CheckBox>(dash, "WidgetAutoStart");
+        up.Checked += (s, e) => { if (!widget.Topmost) ToggleOnTop(); };
+        up.Unchecked += (s, e) => { if (widget.Topmost) ToggleOnTop(); };
+        auto.Checked += (s, e) => { if (!AutoStarts) ToggleAutoStart(); };
+        auto.Unchecked += (s, e) => { if (AutoStarts) ToggleAutoStart(); };
         Tabs<State?>("Filters", new[] { new KeyValuePair<string, State?>("All", null), new KeyValuePair<string, State?>("Needs you", State.NeedsYou), new KeyValuePair<string, State?>("Working", State.Working), new KeyValuePair<string, State?>("Finished", State.Finished) }, f => { filter = f; rows.Clear(); });
         Tabs<int>("Ranges", new[] { "Today", "7 days", "30 days", "All time" }.Select((n, i) => new KeyValuePair<string, int>(n, i)), i => range = i);
         var list = Find<ListBox>(dash, "List");
@@ -240,6 +294,7 @@ static class Program
         dash.Show();
         if (dash.WindowState == WindowState.Minimized) dash.WindowState = WindowState.Normal;
         dash.Activate();
+        ShowOptions();
         Refresh();
     }
 
@@ -262,25 +317,37 @@ static class Program
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Open Agent Tracker", null, (s, e) => ShowDash());
         menu.Items.Add(new Forms.ToolStripSeparator());
-        showWidget = new Forms.ToolStripMenuItem("Show desktop widget", null, (s, e) => { ShowWidget(!widget.IsVisible); SaveSettings(); });
-        onTop = new Forms.ToolStripMenuItem("Keep widget above other windows", null, (s, e) => { widget.Topmost = !widget.Topmost; Sink(); SaveSettings(); });
+        showWidget = new Forms.ToolStripMenuItem("Show desktop widget", null, (s, e) => ToggleWidget());
+        onTop = new Forms.ToolStripMenuItem("Keep widget above other windows", null, (s, e) => ToggleOnTop());
         autoStart = new Forms.ToolStripMenuItem("Start with Windows", null, (s, e) => ToggleAutoStart());
         menu.Items.AddRange(new Forms.ToolStripItem[] { showWidget, onTop, autoStart, new Forms.ToolStripSeparator() });
         menu.Items.Add("Exit", null, (s, e) => { SaveSettings(); quitting = true; app.Shutdown(); });
         menu.Opening += (s, e) =>
         {
-            showWidget.Checked = widget.IsVisible; onTop.Checked = widget.Topmost;
-            using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) autoStart.Checked = k != null && k.GetValue("AgentTracker") as string == AutoStartCommand;
+            showWidget.Checked = widget.IsVisible; onTop.Checked = widget.Topmost; autoStart.Checked = AutoStarts;
         };
         tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location), Text = "Agent Tracker", ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) ShowDash(); };
     }
 
     static string AutoStartCommand { get { return "\"" + Assembly.GetExecutingAssembly().Location + "\" --tray"; } }
+    static bool AutoStarts { get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("AgentTracker") as string == AutoStartCommand; } }
     static void ToggleAutoStart()
     {
+        bool on = AutoStarts;
         using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-            if (autoStart.Checked) k.DeleteValue("AgentTracker", false); else k.SetValue("AgentTracker", AutoStartCommand);
+            if (on) k.DeleteValue("AgentTracker", false); else k.SetValue("AgentTracker", AutoStartCommand);
+        ShowOptions();
+    }
+    static void ToggleWidget() { ShowWidget(!widget.IsVisible); SaveSettings(); ShowOptions(); }
+    static void ToggleOnTop() { widget.Topmost = !widget.Topmost; Sink(); SaveSettings(); ShowOptions(); }
+
+    // The same choices can be made on the widget page and in the tray menu.
+    static void ShowOptions()
+    {
+        Find<Button>(dash, "AddWidget").Content = widget.IsVisible ? "Remove from desktop" : "Add to desktop";
+        Find<CheckBox>(dash, "WidgetOnTop").IsChecked = widget.Topmost;
+        Find<CheckBox>(dash, "WidgetAutoStart").IsChecked = AutoStarts;
     }
 
     // ---- widget
@@ -308,7 +375,7 @@ static class Program
         };
         widget.MouseLeftButtonDown += (s, e) => { if (e.ClickCount == 2) ShowDash(); else { widget.DragMove(); SaveSettings(); } };
         widget.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
-        widget.Closing += (s, e) => { if (!quitting) { e.Cancel = true; ShowWidget(false); SaveSettings(); } };
+        widget.Closing += (s, e) => { if (!quitting) { e.Cancel = true; ToggleWidget(); } };
         ShowWidget(shown);
     }
 

@@ -2,7 +2,10 @@
 
 A small Windows app that shows what every AI agent on this computer is doing, which ones need you, which are finished, and how many tokens each model and provider used. It includes a desktop widget.
 
-Run `AgentTracker.exe`. Nothing else has to be installed. Closing the window leaves the widget and the tray icon running. Right-click either one for the options: show the widget, keep it above other windows, start with Windows, exit.
+Run `AgentTracker.exe`. Nothing else has to be installed. Closing the window leaves the widget and the tray icon running.
+
+- **Chats:** every session with its state and its tokens split into new input, cache and output. Point at a chat to see its tokens per model. Filter by app, project, model or state; the first three also apply to the token totals on the right
+- **Desktop widget:** a preview, and a button to add the widget to the desktop or remove it. Keeping it above other windows and starting with Windows can be set here too, or by right-clicking the widget or the tray icon
 
 ## What it reads
 
