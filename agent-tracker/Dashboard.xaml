@@ -1,0 +1,35 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Agent Tracker" Width="1080" Height="740" MinWidth="780" MinHeight="460" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Page}" Foreground="{DynamicResource Ink}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" UseLayoutRounding="True">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="350"/></Grid.ColumnDefinitions>
+    <DockPanel Margin="20,16,12,16">
+      <WrapPanel x:Name="Filters" DockPanel.Dock="Top" Margin="0,0,0,12"/>
+      <TextBlock x:Name="Problems" DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" Visibility="Collapsed"/>
+      <Grid>
+        <ListBox x:Name="List" AutomationProperties.Name="Sessions" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}"
+                 HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel" ItemContainerStyle="{DynamicResource RowStyle}"/>
+        <TextBlock x:Name="Empty" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Reading your agents' history. The first time takes a few seconds."/>
+      </Grid>
+    </DockPanel>
+    <Border Grid.Column="1" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0">
+      <DockPanel Margin="20,16,0,0">
+        <WrapPanel x:Name="Ranges" DockPanel.Dock="Top" Margin="0,0,0,12"/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+          <StackPanel Margin="0,0,20,20">
+            <TextBlock x:Name="Total" Text="–" FontSize="38" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display, Segoe UI"/>
+            <TextBlock Text="tokens" Foreground="{DynamicResource Muted}" Margin="0,-4,0,12"/>
+            <ItemsControl x:Name="Kinds" Focusable="False" ItemTemplate="{DynamicResource KindRow}"/>
+            <TextBlock Text="By provider" Style="{DynamicResource Heading}"/>
+            <ItemsControl x:Name="ByProvider" Focusable="False" ItemTemplate="{DynamicResource BarRow}"/>
+            <TextBlock Text="By model" Style="{DynamicResource Heading}"/>
+            <ItemsControl x:Name="ByModel" Focusable="False" ItemTemplate="{DynamicResource BarRow}"/>
+            <TextBlock Text="By app" Style="{DynamicResource Heading}"/>
+            <ItemsControl x:Name="ByAgent" Focusable="False" ItemTemplate="{DynamicResource BarRow}"/>
+            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,20,0,0" Text="Cursor does not save token counts on this computer, so its use is not included."/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>
