@@ -18,7 +18,7 @@ using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Agent Tracker")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 public class Row
 {
@@ -58,6 +58,8 @@ static class Program
     static Window dash, widget, preview;
     static Forms.NotifyIcon tray;
     static View view;
+    static readonly Alerts alerts = new Alerts();
+    static Row alerted;
     static State? filter;
     static int range;
     static readonly string[] picks = new string[3]; // chosen app, project and model, null for all
@@ -98,7 +100,7 @@ static class Program
 
     static void Scan(Scanner s)
     {
-        try { var v = s.Scan(); app.Dispatcher.BeginInvoke((Action)(() => { view = v; Refresh(); })); }
+        try { var v = s.Scan(); app.Dispatcher.BeginInvoke((Action)(() => { view = v; Alert(); Refresh(); })); }
         catch (Exception e) { app.Dispatcher.BeginInvoke((Action)(() => Problem("Could not update: " + e.Message))); }
     }
 
@@ -214,8 +216,19 @@ static class Program
         tray.Text = "Agent Tracker: " + needs + " need you, " + working + " working";
     }
 
+    static void Alert()
+    {
+        var fresh = alerts.Next(view).Select(ToRow).ToList();
+        if (fresh.Count == 0) return;
+        alerted = fresh[0];
+        // Windows allows 63 characters in the title and 255 in the text.
+        string text = string.Join("\n", fresh.Take(3).Select(r => (r.Title.Length > 60 ? r.Title.Substring(0, 60) + "…" : r.Title) + (fresh.Count == 1 && r.Source.Waiting != null ? "\n" + r.Status : "")));
+        tray.ShowBalloonTip(10000, fresh.Count == 1 ? alerted.Agent + " needs you" : fresh.Count + " agents need you", text, Forms.ToolTipIcon.Info);
+    }
+
     static void FillWidget(Window w, int needs, int working)
     {
+        Find<Border>(w, "Frame").SetResourceReference(Border.BorderBrushProperty, needs > 0 ? "NeedsYou" : "Line");
         Find<TextBlock>(w, "Needs").Text = needs.ToString();
         Find<TextBlock>(w, "Working").Text = working.ToString();
         Find<TextBlock>(w, "Finished").Text = view.Sessions.Count(s => s.State == State.Finished && s.LastActive >= Scanner.Since(0)).ToString();
@@ -327,6 +340,7 @@ static class Program
             showWidget.Checked = widget.IsVisible; onTop.Checked = widget.Topmost; autoStart.Checked = AutoStarts;
         };
         tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location), Text = "Agent Tracker", ContextMenuStrip = menu, Visible = true };
+        tray.BalloonTipClicked += (s, e) => { if (alerted.Source.Link != null) Open(alerted); else ShowDash(); };
         tray.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) ShowDash(); };
     }
 
@@ -373,7 +387,14 @@ static class Program
             SetWindowLongPtr(h, -8, FindWindow("Progman", null)); // owned by the desktop, so "Show desktop" should leave it visible
             HwndSource.FromHwnd(h).AddHook(StayDown);
         };
-        widget.MouseLeftButtonDown += (s, e) => { if (e.ClickCount == 2) ShowDash(); else { widget.DragMove(); SaveSettings(); } };
+        widget.MouseLeftButtonDown += (s, e) =>
+        {
+            var on = e.OriginalSource as FrameworkElement;
+            var row = on == null ? null : on.DataContext as Row;
+            if (e.ClickCount != 2) { widget.DragMove(); SaveSettings(); }
+            else if (row != null && row.Source.Link != null) Open(row);
+            else ShowDash();
+        };
         widget.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
         widget.Closing += (s, e) => { if (!quitting) { e.Cancel = true; ToggleWidget(); } };
         ShowWidget(shown);

@@ -120,7 +120,11 @@
     </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="ActiveRow">
-    <DockPanel Margin="0,5,0,0">
+    <DockPanel Margin="0,5,0,0" Background="Transparent">
+      <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="16,1,0,0">
+        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers>
+          <DataTrigger Binding="{Binding State}" Value="NeedsYou"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+      </TextBlock>
       <Ellipse Width="8" Height="8" Margin="0,2,8,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="{DynamicResource Accent}"/><Style.Triggers>
         <DataTrigger Binding="{Binding State}" Value="NeedsYou"><Setter Property="Fill" Value="{DynamicResource NeedsYou}"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse>
       <TextBlock DockPanel.Dock="Right" Text="{Binding Agent}" Foreground="{DynamicResource Muted}" Margin="8,0,0,0"/>
