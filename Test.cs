@@ -60,6 +60,22 @@ static class Test
         Is(of("g1").State, State.NeedsYou, "Copilot waiting for approval");
         Is(of("g1").Title, "Fix the menu", "Copilot title");
 
+        // An open Claude session that is waiting. This test's own process stands in for Claude.
+        string status = Path.Combine(home, @".claude\sessions\1.json");
+        Action<string> claude = state => { if (File.Exists(status)) File.Delete(status); Put(@".claude\sessions\1.json", "{'pid':" + System.Diagnostics.Process.GetCurrentProcess().Id + ",'sessionId':'s2','status':'" + state + "','waitingFor':'permission to run a command'}"); };
+        var alerts = new Alerts();
+        Func<string> told = () => string.Join(" ", alerts.Next(v = scanner.Scan()).Select(x => x.Id).OrderBy(x => x));
+        claude("waiting");
+        Is(told(), "", "no alert until the request is still open on the next scan");
+        Is(of("s2").State + " " + of("s2").Waiting, "NeedsYou permission to run a command", "Claude waiting for you");
+        Is(told(), "c1 g1 s2", "one alert for each waiting agent");
+        Is(told(), "", "no second alert for the same request");
+        claude("busy"); told();
+        Is(of("s2").State, State.Working, "Claude continues after the answer");
+        claude("waiting"); told();
+        Is(told(), "s2", "a new request alerts again");
+        File.Delete(status);
+
         // Only new lines are read, and a half-written line waits for its end.
         Put(cx, t + "response_item','payload':{'type':'function_call_output','call_id':'k1'}}");
         Put(cp, "{'type':'permission.completed','data':{'requestId':'r1'},'timestamp':'" + now + "'}", "{'type':'assistant.turn_end','data':{},'timestamp':'" + now + "'}");

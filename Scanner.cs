@@ -57,6 +57,24 @@ public class View
     public int Count(State s) { return Sessions.Count(x => x.State == s); }
 }
 
+// Picks the sessions to alert about: each request once, and only when it is still open on the next scan,
+// because many requests are approved automatically within a moment.
+public class Alerts
+{
+    HashSet<string> waiting = new HashSet<string>();
+    readonly HashSet<string> told = new HashSet<string>();
+
+    public List<Session> Next(View v)
+    {
+        Func<Session, string> key = s => s.Agent + ":" + s.Id + ":" + s.Waiting;
+        var now = v.Sessions.Where(s => s.State == State.NeedsYou).ToList();
+        var fresh = now.Where(s => waiting.Contains(key(s)) && told.Add(key(s))).ToList();
+        waiting = new HashSet<string>(now.Select(key));
+        told.IntersectWith(waiting);
+        return fresh;
+    }
+}
+
 public class Scanner
 {
     readonly string home, store;
