@@ -14,7 +14,7 @@ public enum State { Finished, Working, NeedsYou }
 
 public class Use
 {
-    public string Agent, Session, Model;
+    public string Agent, Session, Model, Project;
     public long At, In, CacheRead, CacheWrite, Out; // At: UTC ticks
     public long Total { get { return In + CacheRead + CacheWrite + Out; } }
 }
@@ -26,7 +26,17 @@ public class Session
     public bool Open, Hidden;
     public List<string> Pending = new List<string>();
     [ScriptIgnore] public State State;
-    [ScriptIgnore] public long Tokens;
+    [ScriptIgnore] public Totals Spent = Scanner.Sum(new Use[0]);
+    [ScriptIgnore] public long Tokens { get { return Spent.Total; } }
+    [ScriptIgnore] public string Project
+    {
+        get
+        {
+            if (Cwd == null) return null;
+            string p = Cwd.TrimEnd('\\', '/');
+            return Cwd.Contains(@"\scratch-workspaces\") ? "Scratch" : p.Substring(p.LastIndexOfAny(new[] { '\\', '/' }) + 1);
+        }
+    }
 }
 
 public class FileMark { public long Offset, Stamp; public string Session, Model; }
@@ -41,7 +51,8 @@ public class Totals
 public class View
 {
     public List<Session> Sessions;
-    public Totals[] Periods; // today, 7 days, 30 days, all
+    public Totals[] Periods; // see Scanner.Since
+    public Use[] Uses;
     public List<string> Problems;
     public int Count(State s) { return Sessions.Count(x => x.State == s); }
 }
@@ -56,7 +67,7 @@ public class Scanner
     readonly List<string> problems = new List<string>();
     Dictionary<string, DateTime> running;
     public Func<Dictionary<string, DateTime>> Processes = Running;
-    bool dirty; long lastSave; Totals[] periods; DateTime periodsDay;
+    bool dirty; long lastSave; Totals[] periods; Use[] uses; DateTime periodsDay;
 
     public Scanner(string home, string store) { this.home = home; this.store = store; Load(); }
 
@@ -590,15 +601,21 @@ public class Scanner
             if (periods == null || periodsDay != DateTime.Today)
             {
                 periodsDay = DateTime.Today;
-                periods = new[] { periodsDay, periodsDay.AddDays(-6), periodsDay.AddDays(-29), DateTime.MinValue }.Select(Sum).ToArray();
-                foreach (var s in sessions.Values) s.Tokens = 0;
-                foreach (var u in ledger.Values) { Session s; if (sessions.TryGetValue(u.Agent + ":" + u.Session, out s)) s.Tokens += u.Total; }
+                uses = ledger.Values.ToArray();
+                periods = Enumerable.Range(0, 4).Select(i => Sum(uses.Where(u => u.At >= Since(i)))).ToArray();
+                foreach (var g in uses.GroupBy(u => u.Agent + ":" + u.Session))
+                {
+                    Session s;
+                    if (!sessions.TryGetValue(g.Key, out s)) continue;
+                    s.Spent = Sum(g);
+                    foreach (var u in g) u.Project = s.Project;
+                }
             }
             var list = new List<Session>();
             foreach (var s in sessions.Values.Where(x => !x.Hidden && x.LastActive > 0))
             {
                 Session l;
-                var c = new Session { Agent = s.Agent, Id = s.Id, Cwd = s.Cwd, LastActive = s.LastActive, Detail = s.Detail, Tokens = s.Tokens, Title = s.Title ?? s.FallbackTitle ?? s.Detail ?? "Untitled" };
+                var c = new Session { Agent = s.Agent, Id = s.Id, Cwd = s.Cwd, LastActive = s.LastActive, Detail = s.Detail, Spent = s.Spent, Title = s.Title ?? s.FallbackTitle ?? s.Detail ?? "Untitled" };
                 if (s.Agent != "Claude Code") c.State = StateOf(s);
                 else if (live.TryGetValue(s.Id, out l)) { live.Remove(s.Id); c.State = l.State; c.Waiting = l.Waiting; c.Link = l.Link; c.Title = l.Title ?? c.Title; }
                 if (c.Detail == c.Title) c.Detail = null;
@@ -606,14 +623,16 @@ public class Scanner
             }
             // Brand-new Claude sessions have no transcript yet.
             foreach (var l in live.Values) { l.Agent = "Claude Code"; l.Title = l.Title ?? "New session"; list.Add(l); }
-            return new View { Sessions = list.OrderByDescending(s => s.LastActive).ToList(), Periods = periods, Problems = problems.Distinct().ToList() };
+            return new View { Sessions = list.OrderByDescending(s => s.LastActive).ToList(), Periods = periods, Uses = uses, Problems = problems.Distinct().ToList() };
         }
     }
 
-    Totals Sum(DateTime from)
+    // 0 today, 1 the last 7 days, 2 the last 30 days, 3 everything
+    public static long Since(int range) { return range == 3 ? 0 : DateTime.Today.AddDays(range == 0 ? 0 : range == 1 ? -6 : -29).ToUniversalTime().Ticks; }
+
+    public static Totals Sum(IEnumerable<Use> some)
     {
-        long start = from == DateTime.MinValue ? 0 : from.ToUniversalTime().Ticks;
-        var use = ledger.Values.Where(u => u.At >= start).ToList();
+        var use = some.ToList();
         Func<Func<Use, string>, List<Slice>> by = key => use.GroupBy(key).Select(g => new Slice { Name = g.Key, Total = g.Sum(u => u.Total) }).OrderByDescending(x => x.Total).ToList();
         return new Totals
         {

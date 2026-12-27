@@ -51,6 +51,9 @@ static class Test
         Is(of("s1").State, State.Finished, "closed Claude session");
         Is(v.Periods[0].Models.Single(m => m.Name == "claude-opus-5").Total, 135L, "a repeated call counts once");
         Is(of("s1").Tokens + of("s2").Tokens, 135L + 113L, "helper agent counts towards its session");
+        var spent = of("c1").Spent;
+        Is(string.Join(" ", spent.In, spent.CacheRead, spent.CacheWrite, spent.Out, spent.Models.Count), "40 60 0 10 1", "one chat's tokens by category");
+        Is(Scanner.Sum(v.Uses.Where(u => u.Project == "shop")).Total, 248L, "tokens of one project");
         Is(v.Periods[0].Providers.Single(p => p.Name == "OpenAI").Total, 110L, "Codex tokens");
         Is(v.Periods[0].Providers.Single(p => p.Name == "Google").Total, 15L, "Gemini tokens");
         Is(of("c1").State, State.NeedsYou, "Codex waiting for approval");
