@@ -7,7 +7,7 @@ Run `AgentTracker.exe`. Nothing else has to be installed. Closing the window lea
 - **Chats:** every session with its state and its tokens split into new input, cache and output. Point at a chat to see its tokens per model. Filter by app, project, model or state; the first three also apply to the token totals on the right
 - **Alerts:** a Windows notification when an agent starts waiting for you. The widget gets an orange outline and says which agent is waiting and why. Click the notification to open the chat. To silence it, turn off Agent Tracker in Windows Settings > System > Notifications
 - **Desktop widget:** a preview, and a button to add the widget to the desktop or remove it. Its style can be Solid, Clear, Blur or Acrylic glass, in the Windows color or your own, with an adjustable color strength. Keeping it above other windows and starting with Windows can be set here too, or by right-clicking the widget or the tray icon
-- **Taskbar widget:** how many agents need you, how many are working and today's tokens, next to the tray icons on the main screen. Click it to open the window, or drag it along the taskbar. Windows 11 does not let apps into the taskbar itself, so it is a small window on top of it and can cover app buttons when the taskbar is full
+- **Taskbar widget:** how many agents need you, how many are working and today's tokens, next to the tray icons on the main screen. Click it to open the window. It only uses the space your app buttons leave free: as that shrinks it drops the tokens, then shows one count, then hides
 
 ## What it reads
 

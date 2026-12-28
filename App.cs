@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -61,8 +62,8 @@ static class Program
     static Window dash, widget, preview, bar;
     static IntPtr barOwner, barHook;
     static readonly WinEvent taskbarMoved = (k, e, h, id, child, thread, time) => { if (h == barOwner && id == 0) PlaceBar(); }; // kept here, or it would be garbage collected while Windows calls it
-    static bool barOn, barDragged;
-    static int barShift; // how far the user dragged it away from the tray icons, in pixels
+    static volatile bool barOn;
+    static volatile int buttonsEnd = int.MaxValue, trayStart; // the free part of the taskbar, in pixels; none until measured
     static int look, strength = 60; // look: 0 solid, 1 clear, 2 blur, 3 acrylic
     static Color? tint; // null follows Windows
     static Forms.NotifyIcon tray;
@@ -480,7 +481,6 @@ static class Program
             widget.Topmost = v[2] == "1"; shown = v[3] == "1";
             barOn = v[4] == "1"; look = Math.Max(0, Math.Min(3, int.Parse(v[5]))); strength = Math.Max(0, Math.Min(100, int.Parse(v[6])));
             if (v[7] != "") tint = (Color)ColorConverter.ConvertFromString(v[7]);
-            barShift = Math.Max(0, int.Parse(v[8]));
         }
         catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is FormatException || e is OverflowException || e is IndexOutOfRangeException)) throw; } // first run or damaged: defaults
         // A monitor may have been unplugged since.
@@ -516,18 +516,44 @@ static class Program
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         t.Tick += (s, e) => PlaceBar();
         t.Start();
-        PlaceBar();
+        // Asking the taskbar can take a while, so not on the window's own thread.
+        new Thread(() => { while (true) { if (barOn) MeasureButtons(); Thread.Sleep(1000); } }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
+    }
+
+    static void MeasureButtons()
+    {
+        try
+        {
+            Box tray;
+            IntPtr task = FindWindow("Shell_TrayWnd", null);
+            if (!GetWindowRect(FindWindowEx(task, IntPtr.Zero, "TrayNotifyWnd", null), out tray)) return;
+            var ask = new CacheRequest { AutomationElementMode = AutomationElementMode.None };
+            ask.Add(AutomationElement.BoundingRectangleProperty);
+            ask.Add(AutomationElement.ClassNameProperty);
+            var bars = AutomationElement.FromHandle(task); // before the request below, which returns values only
+            var all = new List<AutomationElement>();
+            using (ask.Activate())
+                all.AddRange(bars.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)).Cast<AutomationElement>().Where(b => !b.Cached.BoundingRectangle.IsEmpty));
+            // On Windows 11 the tray window's own position can be off, its icons' are not. Windows 10 does not name them.
+            var icons = all.Where(b => b.Cached.ClassName.StartsWith("SystemTray.")).ToList();
+            int start = icons.Count > 0 ? (int)icons.Min(b => b.Cached.BoundingRectangle.Left) : tray.Left;
+            int end = (int)Math.Ceiling(all.Select(b => b.Cached.BoundingRectangle).Where(r => r.Left < start).Select(r => r.Right).DefaultIfEmpty(-1).Max());
+            if (end < 0 || end == buttonsEnd && start == trayStart) return; // a hidden taskbar lists no buttons
+            trayStart = start; buttonsEnd = end;
+            app.Dispatcher.BeginInvoke((Action)PlaceBar);
+        }
+        catch (Exception) { buttonsEnd = int.MaxValue; } // Explorer is busy or restarting: stay hidden rather than cover an app
     }
 
     // Windows 11 has no way to put something inside the taskbar, so this is a small window kept on top of it, left of the tray icons.
-    // shortcut: only the main screen's taskbar, and it covers app buttons when a full taskbar reaches it; add the other screens when someone asks
+    // It only uses the space the app buttons leave free: first without the tokens, then with one count, then not at all.
+    // shortcut: only the main screen's taskbar; add the other screens when someone asks
     static void PlaceBar()
     {
-        if (barDragged) return;
         IntPtr task = FindWindow("Shell_TrayWnd", null);
-        Box t = new Box(), n = new Box();
+        Box t = new Box();
         int state = 0;
-        bool show = barOn && task != IntPtr.Zero && GetWindowRect(task, out t) && GetWindowRect(FindWindowEx(task, IntPtr.Zero, "TrayNotifyWnd", null), out n)
+        bool show = barOn && task != IntPtr.Zero && GetWindowRect(task, out t)
             && t.Right - t.Left > t.Bottom - t.Top
             && !(SHQueryUserNotificationState(out state) == 0 && state >= 2 && state <= 4); // a full-screen app, game or presentation
         if (!show) { if (bar != null) bar.Hide(); return; }
@@ -546,18 +572,7 @@ static class Program
             if (barHook != IntPtr.Zero) UnhookWinEvent(barHook);
             uint process, taskThread = GetWindowThreadProcessId(task, out process);
             barHook = SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, taskbarMoved, process, taskThread, 0);
-            bar.MouseLeftButtonDown += (s, e) =>
-            {
-                Box from, to;
-                var b = new WindowInteropHelper(bar).Handle;
-                GetWindowRect(b, out from);
-                barDragged = true;
-                try { bar.DragMove(); } finally { barDragged = false; }
-                GetWindowRect(b, out to);
-                if (Math.Abs(to.Left - from.Left) < 4) ShowDash(); // a click
-                else { barShift = Math.Max(0, barShift + from.Left - to.Left); SaveSettings(); }
-                PlaceBar();
-            };
+            bar.MouseLeftButtonUp += (s, e) => ShowDash();
             bar.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
             Refresh();
         }
@@ -566,10 +581,24 @@ static class Program
         bool dark = v is int && (int)v == 0;
         bar.Resources["Ink"] = dark ? Brushes.White : Brushes.Black;
         bar.Resources["Back"] = new SolidColorBrush(dark ? Color.FromArgb(0xe0, 0x20, 0x20, 0x20) : Color.FromArgb(0xe0, 0xf3, 0xf3, 0xf3)); // readable over an app button
+        var h = new WindowInteropHelper(bar).EnsureHandle();
+        var frame = Find<Border>(bar, "Frame");
+        double scale = HwndSource.FromHwnd(h).CompositionTarget.TransformToDevice.M11, room = (double)trayStart - buttonsEnd - 8;
+        bool waiting = Find<TextBlock>(bar, "Needs").Text != "0", fits = false;
+        for (int size = 0; size < 3 && !fits; size++)
+        {
+            Find<UIElement>(bar, "Today").Visibility = size == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Find<UIElement>(bar, "NeedsPart").Visibility = size < 2 || waiting ? Visibility.Visible : Visibility.Collapsed;
+            Find<UIElement>(bar, "WorkingPart").Visibility = size < 2 || !waiting ? Visibility.Visible : Visibility.Collapsed;
+            frame.Child.InvalidateMeasure(); frame.InvalidateMeasure(); // or WPF answers with the previous size
+            frame.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            fits = frame.DesiredSize.Width * scale <= room;
+        }
+        if (!fits) { bar.Hide(); return; }
+        int wide = (int)Math.Ceiling(frame.DesiredSize.Width * scale), high = (int)Math.Ceiling(frame.DesiredSize.Height * scale);
+        // Before showing it, so it never appears anywhere else first.
+        SetWindowPos(h, IntPtr.Zero, trayStart - wide - 4, t.Top + (t.Bottom - t.Top - high) / 2, wide, high, 0x14);
         bar.Show();
-        var h = new WindowInteropHelper(bar).Handle;
-        Box me;
-        if (GetWindowRect(h, out me)) SetWindowPos(h, IntPtr.Zero, Math.Max(t.Left, n.Left - (me.Right - me.Left) - 4 - barShift), t.Top + (t.Bottom - t.Top - (me.Bottom - me.Top)) / 2, 0, 0, 0x15);
     }
 
     static void ShowWidget(bool show) { if (show) { widget.Show(); Sink(); Refresh(); } else widget.Hide(); }
@@ -596,7 +625,7 @@ static class Program
         try
         {
             Directory.CreateDirectory(Data);
-            File.WriteAllText(SettingsFile, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4};{5};{6};{7};{8}", widget.Left, widget.Top, widget.Topmost ? 1 : 0, widget.IsVisible ? 1 : 0, barOn ? 1 : 0, look, strength, tint, barShift));
+            File.WriteAllText(SettingsFile, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4};{5};{6};{7}", widget.Left, widget.Top, widget.Topmost ? 1 : 0, widget.IsVisible ? 1 : 0, barOn ? 1 : 0, look, strength, tint));
         }
         catch (IOException) { } catch (UnauthorizedAccessException) { } // only the widget settings are lost
     }
