@@ -1,0 +1,13 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Agent Tracker taskbar widget" SizeToContent="WidthAndHeight" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True" Foreground="{DynamicResource Ink}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12" UseLayoutRounding="True">
+  <Border x:Name="Frame" CornerRadius="4" Padding="8,0" Height="32" BorderThickness="1" Background="{DynamicResource Back}">
+    <Border.Style><Style TargetType="Border"><Setter Property="BorderBrush" Value="Transparent"/><Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="#80808080"/></Trigger></Style.Triggers></Style></Border.Style>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <Ellipse Width="8" Height="8" Fill="{DynamicResource NeedsYou}" Margin="0,1,5,0"/><TextBlock x:Name="Needs" Text="–" FontWeight="SemiBold"/>
+      <Ellipse Width="8" Height="8" Fill="{DynamicResource Accent}" Margin="12,1,5,0"/><TextBlock x:Name="Working" Text="–" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Today" Text="–" Margin="12,0,0,0"/>
+    </StackPanel>
+  </Border>
+</Window>

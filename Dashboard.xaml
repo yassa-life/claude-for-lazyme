@@ -6,11 +6,24 @@
   <Grid>
   <ScrollViewer x:Name="WidgetPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
     <StackPanel Margin="30,24" MaxWidth="420" HorizontalAlignment="Left">
-      <TextBlock Text="Desktop widget" FontSize="22" FontWeight="SemiBold"/>
-      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4,0,20" Text="See which agents need you, and today's tokens, without opening this window. Drag the widget anywhere on your desktop."/>
-      <Border x:Name="Preview" Width="300" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+      <TextBlock Text="Widgets" FontSize="22" FontWeight="SemiBold"/>
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4,0,20" Text="See which agents need you, and today's tokens, without opening this window. Drag the desktop widget anywhere you like."/>
+      <Grid Width="348" HorizontalAlignment="Left" IsHitTestVisible="False" ClipToBounds="True">
+        <Rectangle Fill="{DynamicResource Wallpaper}"/>
+        <Border Margin="24" ClipToBounds="True"><Rectangle x:Name="Glass" Margin="-24" Fill="{DynamicResource Wallpaper}"><Rectangle.Effect><BlurEffect Radius="0"/></Rectangle.Effect></Rectangle></Border>
+        <Border x:Name="Preview" Margin="24"/>
+      </Grid>
+      <TextBlock Text="Style" Style="{DynamicResource Heading}"/>
+      <WrapPanel x:Name="Looks"/>
+      <TextBlock Text="Color" Style="{DynamicResource Heading}"/>
+      <WrapPanel x:Name="Tints"/>
+      <StackPanel x:Name="OpacityRow">
+        <DockPanel Margin="0,22,0,4"><TextBlock x:Name="OpacityText" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}"/><TextBlock Text="Color strength" FontWeight="SemiBold"/></DockPanel>
+        <Slider x:Name="WidgetOpacity" AutomationProperties.Name="Color strength" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
+      </StackPanel>
       <Button x:Name="AddWidget" Style="{DynamicResource Primary}" HorizontalAlignment="Left" Margin="0,20,0,16"/>
-      <CheckBox x:Name="WidgetOnTop" Content="Keep it above other windows" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <CheckBox x:Name="WidgetInTaskbar" Content="Show a small widget in the taskbar" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <CheckBox x:Name="WidgetOnTop" Content="Keep the desktop widget above other windows" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
       <CheckBox x:Name="WidgetAutoStart" Content="Start with Windows" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
     </StackPanel>
   </ScrollViewer>

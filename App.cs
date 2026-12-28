@@ -14,11 +14,14 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Agent Tracker")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 public class Row
 {
@@ -55,7 +58,13 @@ static class Program
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     static Application app;
-    static Window dash, widget, preview;
+    static Window dash, widget, preview, bar;
+    static IntPtr barOwner, barHook;
+    static readonly WinEvent taskbarMoved = (k, e, h, id, child, thread, time) => { if (h == barOwner && id == 0) PlaceBar(); }; // kept here, or it would be garbage collected while Windows calls it
+    static bool barOn, barDragged;
+    static int barShift; // how far the user dragged it away from the tray icons, in pixels
+    static int look, strength = 60; // look: 0 solid, 1 clear, 2 blur, 3 acrylic
+    static Color? tint; // null follows Windows
     static Forms.NotifyIcon tray;
     static View view;
     static readonly Alerts alerts = new Alerts();
@@ -65,7 +74,7 @@ static class Program
     static readonly string[] picks = new string[3]; // chosen app, project and model, null for all
     static bool light = true, quitting, filling;
     static readonly ObservableCollection<Row> rows = new ObservableCollection<Row>();
-    static Forms.ToolStripMenuItem showWidget, onTop, autoStart;
+    static Forms.ToolStripMenuItem showWidget, showBar, onTop, autoStart;
 
     [STAThread]
     static void Main(string[] args)
@@ -82,6 +91,7 @@ static class Program
             SetUpDashboard();
             SetUpTray();
             SetUpWidget();
+            SetUpBar();
             if (!args.Contains("--tray")) ShowDash();
 
             var scanner = new Scanner(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Path.Combine(Data, "history.bin"));
@@ -119,7 +129,63 @@ static class Program
             ? new[] { "Page", "#f9f9f9", "Card", "#ffffff", "Ink", "#191919", "Muted", "#666666", "Line", "#e7e7e7", "Hover", "#eeeeee", "Accent", "#257de0", "Action", "#1b64be", "NeedsYou", "#f47230", "Faint", "#a8a8a8" }
             : new[] { "Page", "#0b0b0b", "Card", "#191919", "Ink", "#efefef", "Muted", "#9c9c9c", "Line", "#303030", "Hover", "#262626", "Accent", "#338ced", "Action", "#1b64be", "NeedsYou", "#e76624", "Faint", "#6a6a6a" };
         for (int i = 0; i < c.Length; i += 2) app.Resources[c[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(c[i + 1]));
-        if (dash != null) TitleBar();
+        if (dash != null) { TitleBar(); Look(); }
+    }
+
+    // The widget and its preview get their own colors, so the text stays readable on the chosen one.
+    static void Look()
+    {
+        Color back = tint ?? (light ? Colors.White : Color.FromRgb(0x19, 0x19, 0x19));
+        Color ink = back.R * 0.299 + back.G * 0.587 + back.B * 0.114 > 140 ? Color.FromRgb(0x19, 0x19, 0x19) : Colors.White;
+        // Windows sends clicks on fully transparent pixels to whatever is behind them, so never go down to 0.
+        byte alpha = look == 0 ? (byte)255 : (byte)Math.Max(1, strength * 255 / 100);
+        foreach (var w in new[] { widget, preview })
+        {
+            if (w == null) continue;
+            var r = Find<Border>(w, "Frame").Resources;
+            r.Clear();
+            if (look == 0 && tint == null) continue;
+            r["Card"] = new SolidColorBrush(Color.FromArgb(alpha, back.R, back.G, back.B));
+            r["Ink"] = new SolidColorBrush(ink);
+            r["Muted"] = new SolidColorBrush(Color.FromArgb(0xe8, ink.R, ink.G, ink.B));
+            r["Line"] = new SolidColorBrush(Color.FromArgb(0x38, ink.R, ink.G, ink.B));
+        }
+        ((BlurEffect)Find<UIElement>(dash, "Glass").Effect).Radius = look == 3 ? 40 : look == 2 ? 14 : 0;
+        Glass();
+    }
+
+    // The undocumented call TranslucentTB uses too. Windows' documented glass turns solid when a window is not the active one.
+    static void Glass()
+    {
+        var h = new WindowInteropHelper(widget).Handle;
+        if (h == IntPtr.Zero) return;
+        int corners = look >= 2 ? 2 : 1; // the glass fills the whole window, so Windows has to round it
+        DwmSetWindowAttribute(h, 33, ref corners, 4);
+        var a = new Accent { State = look == 3 ? 4 : look == 2 ? 3 : 0, Color = 0x01000000 };
+        int size = Marshal.SizeOf(a);
+        IntPtr p = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(a, p, false);
+            var d = new Composition { Attribute = 19, Data = p, Size = (IntPtr)size };
+            SetWindowCompositionAttribute(h, ref d);
+        }
+        finally { Marshal.FreeHGlobal(p); }
+    }
+
+    // Glass cannot be judged on a plain background, so the preview sits on the user's wallpaper.
+    static void Wallpaper()
+    {
+        try
+        {
+            var i = new BitmapImage();
+            i.BeginInit();
+            i.CacheOption = BitmapCacheOption.OnLoad; i.DecodePixelHeight = 480;
+            i.UriSource = new Uri((string)Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "WallPaper", ""));
+            i.EndInit();
+            dash.Resources["Wallpaper"] = new ImageBrush(i) { Stretch = Stretch.UniformToFill };
+        }
+        catch (Exception) { dash.Resources.Remove("Wallpaper"); } // no picture, or one that cannot be read: a plain preview will do
     }
     static void TitleBar()
     {
@@ -213,7 +279,16 @@ static class Program
             FillWidget(preview, needs, working);
         }
         if (widget.IsVisible) FillWidget(widget, needs, working);
-        tray.Text = "Agent Tracker: " + needs + " need you, " + working + " working";
+        string sum = needs + " need you, " + working + " working";
+        tray.Text = "Agent Tracker: " + sum;
+        if (bar != null)
+        {
+            string today = Compact(view.Periods[0].Total);
+            Find<TextBlock>(bar, "Needs").Text = needs.ToString();
+            Find<TextBlock>(bar, "Working").Text = working.ToString();
+            Find<TextBlock>(bar, "Today").Text = today;
+            Find<Border>(bar, "Frame").ToolTip = sum + ", " + today + " tokens today";
+        }
     }
 
     static void Alert()
@@ -268,7 +343,7 @@ static class Program
 
     static void SetUpDashboard()
     {
-        Tabs<string>("Pages", new[] { new KeyValuePair<string, string>("Chats", "ChatsPage"), new KeyValuePair<string, string>("Desktop widget", "WidgetPage") }, page =>
+        Tabs<string>("Pages", new[] { new KeyValuePair<string, string>("Chats", "ChatsPage"), new KeyValuePair<string, string>("Widgets", "WidgetPage") }, page =>
         {
             foreach (var p in new[] { "ChatsPage", "WidgetPage" }) Find<UIElement>(dash, p).Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
             ShowOptions();
@@ -282,12 +357,25 @@ static class Program
         }
         // The preview is a second copy of the widget's content, so both always look the same.
         preview = (Window)Xaml("Widget.xaml");
-        var look = (UIElement)preview.Content;
+        var content = (UIElement)preview.Content;
         preview.Content = null;
-        Find<Border>(dash, "Preview").Child = look;
+        Find<Border>(dash, "Preview").Child = content;
         Find<Button>(dash, "AddWidget").Click += (s, e) => ToggleWidget();
+        Tabs<int>("Looks", new[] { "Solid", "Clear", "Blur", "Acrylic" }.Select((n, i) => new KeyValuePair<string, int>(n, i)), i => { look = i; Restyle(); });
+        Tabs<bool>("Tints", new[] { new KeyValuePair<string, bool>("Match Windows", false), new KeyValuePair<string, bool>("Custom", true) }, custom =>
+        {
+            if (custom == (tint != null)) return;
+            tint = custom ? PickColor(((SolidColorBrush)app.Resources["Action"]).Color) : null;
+            Restyle();
+        });
+        // Clicking Custom again changes the color.
+        ((RadioButton)Find<Panel>(dash, "Tints").Children[1]).PreviewMouseLeftButtonDown += (s, e) => { if (tint == null) return; tint = PickColor(tint.Value); Restyle(); e.Handled = true; };
+        var amount = Find<Slider>(dash, "WidgetOpacity");
+        amount.ValueChanged += (s, e) => { if (strength == (int)amount.Value) return; strength = (int)amount.Value; Restyle(); };
         // Not Click: a screen reader changes the box without one.
-        CheckBox up = Find<CheckBox>(dash, "WidgetOnTop"), auto = Find<CheckBox>(dash, "WidgetAutoStart");
+        CheckBox up = Find<CheckBox>(dash, "WidgetOnTop"), auto = Find<CheckBox>(dash, "WidgetAutoStart"), small = Find<CheckBox>(dash, "WidgetInTaskbar");
+        small.Checked += (s, e) => { if (!barOn) ToggleBar(); };
+        small.Unchecked += (s, e) => { if (barOn) ToggleBar(); };
         up.Checked += (s, e) => { if (!widget.Topmost) ToggleOnTop(); };
         up.Unchecked += (s, e) => { if (widget.Topmost) ToggleOnTop(); };
         auto.Checked += (s, e) => { if (!AutoStarts) ToggleAutoStart(); };
@@ -307,6 +395,7 @@ static class Program
         dash.Show();
         if (dash.WindowState == WindowState.Minimized) dash.WindowState = WindowState.Normal;
         dash.Activate();
+        Wallpaper();
         ShowOptions();
         Refresh();
     }
@@ -331,13 +420,14 @@ static class Program
         menu.Items.Add("Open Agent Tracker", null, (s, e) => ShowDash());
         menu.Items.Add(new Forms.ToolStripSeparator());
         showWidget = new Forms.ToolStripMenuItem("Show desktop widget", null, (s, e) => ToggleWidget());
-        onTop = new Forms.ToolStripMenuItem("Keep widget above other windows", null, (s, e) => ToggleOnTop());
+        showBar = new Forms.ToolStripMenuItem("Show taskbar widget", null, (s, e) => ToggleBar());
+        onTop = new Forms.ToolStripMenuItem("Keep desktop widget above other windows", null, (s, e) => ToggleOnTop());
         autoStart = new Forms.ToolStripMenuItem("Start with Windows", null, (s, e) => ToggleAutoStart());
-        menu.Items.AddRange(new Forms.ToolStripItem[] { showWidget, onTop, autoStart, new Forms.ToolStripSeparator() });
+        menu.Items.AddRange(new Forms.ToolStripItem[] { showWidget, showBar, onTop, autoStart, new Forms.ToolStripSeparator() });
         menu.Items.Add("Exit", null, (s, e) => { SaveSettings(); quitting = true; app.Shutdown(); });
         menu.Opening += (s, e) =>
         {
-            showWidget.Checked = widget.IsVisible; onTop.Checked = widget.Topmost; autoStart.Checked = AutoStarts;
+            showWidget.Checked = widget.IsVisible; showBar.Checked = barOn; onTop.Checked = widget.Topmost; autoStart.Checked = AutoStarts;
         };
         tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location), Text = "Agent Tracker", ContextMenuStrip = menu, Visible = true };
         tray.BalloonTipClicked += (s, e) => { if (alerted.Source.Link != null) Open(alerted); else ShowDash(); };
@@ -354,6 +444,13 @@ static class Program
         ShowOptions();
     }
     static void ToggleWidget() { ShowWidget(!widget.IsVisible); SaveSettings(); ShowOptions(); }
+    static void ToggleBar() { barOn = !barOn; PlaceBar(); Refresh(); SaveSettings(); ShowOptions(); }
+    static void Restyle() { Look(); SaveSettings(); ShowOptions(); }
+    static Color? PickColor(Color now)
+    {
+        using (var d = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(now.R, now.G, now.B) })
+            return d.ShowDialog() == Forms.DialogResult.OK ? Color.FromRgb(d.Color.R, d.Color.G, d.Color.B) : tint;
+    }
     static void ToggleOnTop() { widget.Topmost = !widget.Topmost; Sink(); SaveSettings(); ShowOptions(); }
 
     // The same choices can be made on the widget page and in the tray menu.
@@ -362,6 +459,12 @@ static class Program
         Find<Button>(dash, "AddWidget").Content = widget.IsVisible ? "Remove from desktop" : "Add to desktop";
         Find<CheckBox>(dash, "WidgetOnTop").IsChecked = widget.Topmost;
         Find<CheckBox>(dash, "WidgetAutoStart").IsChecked = AutoStarts;
+        Find<CheckBox>(dash, "WidgetInTaskbar").IsChecked = barOn;
+        ((RadioButton)Find<Panel>(dash, "Looks").Children[look]).IsChecked = true;
+        ((RadioButton)Find<Panel>(dash, "Tints").Children[tint == null ? 0 : 1]).IsChecked = true;
+        Find<Slider>(dash, "WidgetOpacity").Value = strength;
+        Find<TextBlock>(dash, "OpacityText").Text = strength + "%";
+        Find<UIElement>(dash, "OpacityRow").Visibility = look == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // ---- widget
@@ -375,8 +478,11 @@ static class Program
             var v = File.ReadAllText(SettingsFile).Split(';');
             left = double.Parse(v[0], CultureInfo.InvariantCulture); top = double.Parse(v[1], CultureInfo.InvariantCulture);
             widget.Topmost = v[2] == "1"; shown = v[3] == "1";
+            barOn = v[4] == "1"; look = Math.Max(0, Math.Min(3, int.Parse(v[5]))); strength = Math.Max(0, Math.Min(100, int.Parse(v[6])));
+            if (v[7] != "") tint = (Color)ColorConverter.ConvertFromString(v[7]);
+            barShift = Math.Max(0, int.Parse(v[8]));
         }
-        catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is FormatException || e is IndexOutOfRangeException)) throw; } // first run or damaged: defaults
+        catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is FormatException || e is OverflowException || e is IndexOutOfRangeException)) throw; } // first run or damaged: defaults
         // A monitor may have been unplugged since.
         widget.Left = Math.Max(SystemParameters.VirtualScreenLeft, Math.Min(left, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - widget.Width));
         widget.Top = Math.Max(SystemParameters.VirtualScreenTop, Math.Min(top, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 120));
@@ -386,6 +492,7 @@ static class Program
             SetWindowLongPtr(h, -20, (IntPtr)((long)GetWindowLongPtr(h, -20) | 0x80)); // tool window: not in Alt+Tab
             SetWindowLongPtr(h, -8, FindWindow("Progman", null)); // owned by the desktop, so "Show desktop" should leave it visible
             HwndSource.FromHwnd(h).AddHook(StayDown);
+            Glass();
         };
         widget.MouseLeftButtonDown += (s, e) =>
         {
@@ -397,7 +504,72 @@ static class Program
         };
         widget.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
         widget.Closing += (s, e) => { if (!quitting) { e.Cancel = true; ToggleWidget(); } };
+        Look();
         ShowWidget(shown);
+    }
+
+    // ---- taskbar widget
+
+    static void SetUpBar()
+    {
+        // The taskbar does not say when its icons change, the screen changes or Explorer restarts.
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        t.Tick += (s, e) => PlaceBar();
+        t.Start();
+        PlaceBar();
+    }
+
+    // Windows 11 has no way to put something inside the taskbar, so this is a small window kept on top of it, left of the tray icons.
+    // shortcut: only the main screen's taskbar, and it covers app buttons when a full taskbar reaches it; add the other screens when someone asks
+    static void PlaceBar()
+    {
+        if (barDragged) return;
+        IntPtr task = FindWindow("Shell_TrayWnd", null);
+        Box t = new Box(), n = new Box();
+        int state = 0;
+        bool show = barOn && task != IntPtr.Zero && GetWindowRect(task, out t) && GetWindowRect(FindWindowEx(task, IntPtr.Zero, "TrayNotifyWnd", null), out n)
+            && t.Right - t.Left > t.Bottom - t.Top
+            && !(SHQueryUserNotificationState(out state) == 0 && state >= 2 && state <= 4); // a full-screen app, game or presentation
+        if (!show) { if (bar != null) bar.Hide(); return; }
+        if (bar == null || barOwner != task) // a restarted Explorer takes the old window down with it
+        {
+            if (bar != null) bar.Close();
+            bar = (Window)Xaml("Taskbar.xaml");
+            barOwner = task;
+            new WindowInteropHelper(bar).Owner = task; // stays above the taskbar, also after a click on it
+            bar.SourceInitialized += (s, e) =>
+            {
+                var b = new WindowInteropHelper((Window)s).Handle;
+                SetWindowLongPtr(b, -20, (IntPtr)((long)GetWindowLongPtr(b, -20) | 0x08000080)); // not in Alt+Tab, never takes the focus
+            };
+            // An auto-hiding taskbar slides, and the widget has to slide along.
+            if (barHook != IntPtr.Zero) UnhookWinEvent(barHook);
+            uint process, taskThread = GetWindowThreadProcessId(task, out process);
+            barHook = SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, taskbarMoved, process, taskThread, 0);
+            bar.MouseLeftButtonDown += (s, e) =>
+            {
+                Box from, to;
+                var b = new WindowInteropHelper(bar).Handle;
+                GetWindowRect(b, out from);
+                barDragged = true;
+                try { bar.DragMove(); } finally { barDragged = false; }
+                GetWindowRect(b, out to);
+                if (Math.Abs(to.Left - from.Left) < 4) ShowDash(); // a click
+                else { barShift = Math.Max(0, barShift + from.Left - to.Left); SaveSettings(); }
+                PlaceBar();
+            };
+            bar.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
+            Refresh();
+        }
+        // The taskbar has its own light or dark setting.
+        object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 1);
+        bool dark = v is int && (int)v == 0;
+        bar.Resources["Ink"] = dark ? Brushes.White : Brushes.Black;
+        bar.Resources["Back"] = new SolidColorBrush(dark ? Color.FromArgb(0xe0, 0x20, 0x20, 0x20) : Color.FromArgb(0xe0, 0xf3, 0xf3, 0xf3)); // readable over an app button
+        bar.Show();
+        var h = new WindowInteropHelper(bar).Handle;
+        Box me;
+        if (GetWindowRect(h, out me)) SetWindowPos(h, IntPtr.Zero, Math.Max(t.Left, n.Left - (me.Right - me.Left) - 4 - barShift), t.Top + (t.Bottom - t.Top - (me.Bottom - me.Top)) / 2, 0, 0, 0x15);
     }
 
     static void ShowWidget(bool show) { if (show) { widget.Show(); Sink(); Refresh(); } else widget.Hide(); }
@@ -424,12 +596,23 @@ static class Program
         try
         {
             Directory.CreateDirectory(Data);
-            File.WriteAllText(SettingsFile, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3}", widget.Left, widget.Top, widget.Topmost ? 1 : 0, widget.IsVisible ? 1 : 0));
+            File.WriteAllText(SettingsFile, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4};{5};{6};{7};{8}", widget.Left, widget.Top, widget.Topmost ? 1 : 0, widget.IsVisible ? 1 : 0, barOn ? 1 : 0, look, strength, tint, barShift));
         }
-        catch (IOException) { } catch (UnauthorizedAccessException) { } // only the widget position is lost
+        catch (IOException) { } catch (UnauthorizedAccessException) { } // only the widget settings are lost
     }
 
     [StructLayout(LayoutKind.Sequential)] struct WindowPos { public IntPtr Hwnd, After; public int X, Y, Cx, Cy; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct Accent { public int State, Flags; public uint Color; public int Animation; }
+    [StructLayout(LayoutKind.Sequential)] struct Composition { public int Attribute; public IntPtr Data, Size; }
+    [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr h, ref Composition d);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    delegate void WinEvent(IntPtr hook, uint e, IntPtr h, int id, int child, uint thread, uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent call, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);

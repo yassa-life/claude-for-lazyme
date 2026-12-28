@@ -5,7 +5,7 @@ cd /d "%~dp0"
 set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
 if /i "%1"=="test" goto test
 "%FW%\csc.exe" /nologo /optimize /platform:x64 /target:winexe /out:AgentTracker.exe /win32icon:tracker.ico /win32manifest:app.manifest ^
- /resource:Dashboard.xaml /resource:Widget.xaml /resource:Styles.xaml /lib:"%FW%\WPF" ^
+ /resource:Dashboard.xaml /resource:Widget.xaml /resource:Taskbar.xaml /resource:Styles.xaml /lib:"%FW%\WPF" ^
  /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
  App.cs Scanner.cs Native.cs
 if errorlevel 1 exit /b 1
