@@ -22,8 +22,13 @@
         <Slider x:Name="WidgetOpacity" AutomationProperties.Name="Color strength" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"/>
       </StackPanel>
       <Button x:Name="AddWidget" Style="{DynamicResource Primary}" HorizontalAlignment="Left" Margin="0,20,0,16"/>
-      <CheckBox x:Name="WidgetInTaskbar" Content="Show a small widget in the taskbar" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
-      <CheckBox x:Name="WidgetOnTop" Content="Keep the desktop widget above other windows" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <TextBlock Text="Desktop widget" Style="{DynamicResource Heading}"/>
+      <CheckBox x:Name="WidgetShrinks" Content="Shrink to three counts until I point at it" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <CheckBox x:Name="WidgetOnTop" Content="Keep it above other windows" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <TextBlock Text="Taskbar widget" Style="{DynamicResource Heading}"/>
+      <CheckBox x:Name="WidgetInTaskbar" Content="Show it in the taskbar" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <CheckBox x:Name="TaskbarShrinks" Content="Shrink to counts, and open the details when I point at it" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
+      <TextBlock Text="Both" Style="{DynamicResource Heading}"/>
       <CheckBox x:Name="WidgetAutoStart" Content="Start with Windows" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Margin="0,4"/>
     </StackPanel>
   </ScrollViewer>

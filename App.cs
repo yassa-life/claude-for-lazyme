@@ -15,6 +15,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -59,23 +60,27 @@ static class Program
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     static Application app;
-    static Window dash, widget, preview, bar;
+    static Window dash, widget, preview, bar, card; // card: the details that open above the taskbar widget
     static IntPtr barOwner, barHook;
     static readonly WinEvent taskbarMoved = (k, e, h, id, child, thread, time) => { if (h == barOwner && id == 0) PlaceBar(); }; // kept here, or it would be garbage collected while Windows calls it
     static volatile bool barOn;
     static volatile int buttonsEnd = int.MaxValue, trayStart; // the free part of the taskbar, in pixels; none until measured
     static int look, strength = 60; // look: 0 solid, 1 clear, 2 blur, 3 acrylic
     static Color? tint; // null follows Windows
+    const double FullWidth = 300;
+    static Point spot; // where the full-size widget goes; the shrunken one sits in a corner of that
+    static bool shrink, barShrink, dragging;
     static Forms.NotifyIcon tray;
     static View view;
     static readonly Alerts alerts = new Alerts();
     static Row alerted;
+    static readonly Dictionary<Window, EventHandler> gliding = new Dictionary<Window, EventHandler>();
     static State? filter;
     static int range;
     static readonly string[] picks = new string[3]; // chosen app, project and model, null for all
     static bool light = true, quitting, filling;
     static readonly ObservableCollection<Row> rows = new ObservableCollection<Row>();
-    static Forms.ToolStripMenuItem showWidget, showBar, onTop, autoStart;
+    static Forms.ToolStripMenuItem showWidget, shrinks, showBar, barShrinks, onTop, autoStart;
 
     [STAThread]
     static void Main(string[] args)
@@ -140,7 +145,7 @@ static class Program
         Color ink = back.R * 0.299 + back.G * 0.587 + back.B * 0.114 > 140 ? Color.FromRgb(0x19, 0x19, 0x19) : Colors.White;
         // Windows sends clicks on fully transparent pixels to whatever is behind them, so never go down to 0.
         byte alpha = look == 0 ? (byte)255 : (byte)Math.Max(1, strength * 255 / 100);
-        foreach (var w in new[] { widget, preview })
+        foreach (var w in new[] { widget, preview, card })
         {
             if (w == null) continue;
             var r = Find<Border>(w, "Frame").Resources;
@@ -152,13 +157,15 @@ static class Program
             r["Line"] = new SolidColorBrush(Color.FromArgb(0x38, ink.R, ink.G, ink.B));
         }
         ((BlurEffect)Find<UIElement>(dash, "Glass").Effect).Radius = look == 3 ? 40 : look == 2 ? 14 : 0;
-        Glass();
+        Glass(widget);
+        Glass(card);
     }
 
     // The undocumented call TranslucentTB uses too. Windows' documented glass turns solid when a window is not the active one.
-    static void Glass()
+    static void Glass(Window w)
     {
-        var h = new WindowInteropHelper(widget).Handle;
+        if (w == null) return;
+        var h = new WindowInteropHelper(w).Handle;
         if (h == IntPtr.Zero) return;
         int corners = look >= 2 ? 2 : 1; // the glass fills the whole window, so Windows has to round it
         DwmSetWindowAttribute(h, 33, ref corners, 4);
@@ -279,7 +286,8 @@ static class Program
             Problem(view.Problems.Count == 0 ? "" : "Could not read everything. " + string.Join("  ", view.Problems.Take(3)));
             FillWidget(preview, needs, working);
         }
-        if (widget.IsVisible) FillWidget(widget, needs, working);
+        if (widget.IsVisible) { FillWidget(widget, needs, working); Fit(true); }
+        if (card.IsVisible) ShowCard();
         string sum = needs + " need you, " + working + " working";
         tray.Text = "Agent Tracker: " + sum;
         if (bar != null)
@@ -305,9 +313,9 @@ static class Program
     static void FillWidget(Window w, int needs, int working)
     {
         Find<Border>(w, "Frame").SetResourceReference(Border.BorderBrushProperty, needs > 0 ? "NeedsYou" : "Line");
-        Find<TextBlock>(w, "Needs").Text = needs.ToString();
-        Find<TextBlock>(w, "Working").Text = working.ToString();
-        Find<TextBlock>(w, "Finished").Text = view.Sessions.Count(s => s.State == State.Finished && s.LastActive >= Scanner.Since(0)).ToString();
+        Find<TextBlock>(w, "NeedsSmall").Text = Find<TextBlock>(w, "Needs").Text = needs.ToString();
+        Find<TextBlock>(w, "WorkingSmall").Text = Find<TextBlock>(w, "Working").Text = working.ToString();
+        Find<TextBlock>(w, "FinishedSmall").Text = Find<TextBlock>(w, "Finished").Text = view.Sessions.Count(s => s.State == State.Finished && s.LastActive >= Scanner.Since(0)).ToString();
         Find<ItemsControl>(w, "Active").ItemsSource = view.Sessions.Where(s => s.State != State.Finished).OrderByDescending(s => s.State).Take(5).Select(ToRow).ToList();
         Find<TextBlock>(w, "Today").Text = Compact(view.Periods[0].Total);
         Fill(Find<ItemsControl>(w, "Providers"), Bars(view.Periods[0].Providers.Take(4).ToList()));
@@ -374,7 +382,11 @@ static class Program
         var amount = Find<Slider>(dash, "WidgetOpacity");
         amount.ValueChanged += (s, e) => { if (strength == (int)amount.Value) return; strength = (int)amount.Value; Restyle(); };
         // Not Click: a screen reader changes the box without one.
-        CheckBox up = Find<CheckBox>(dash, "WidgetOnTop"), auto = Find<CheckBox>(dash, "WidgetAutoStart"), small = Find<CheckBox>(dash, "WidgetInTaskbar");
+        CheckBox up = Find<CheckBox>(dash, "WidgetOnTop"), auto = Find<CheckBox>(dash, "WidgetAutoStart"), small = Find<CheckBox>(dash, "WidgetInTaskbar"), less = Find<CheckBox>(dash, "WidgetShrinks"), barLess = Find<CheckBox>(dash, "TaskbarShrinks");
+        barLess.Checked += (s, e) => { if (!barShrink) ToggleBarShrink(); };
+        barLess.Unchecked += (s, e) => { if (barShrink) ToggleBarShrink(); };
+        less.Checked += (s, e) => { if (!shrink) ToggleShrink(); };
+        less.Unchecked += (s, e) => { if (shrink) ToggleShrink(); };
         small.Checked += (s, e) => { if (!barOn) ToggleBar(); };
         small.Unchecked += (s, e) => { if (barOn) ToggleBar(); };
         up.Checked += (s, e) => { if (!widget.Topmost) ToggleOnTop(); };
@@ -421,14 +433,16 @@ static class Program
         menu.Items.Add("Open Agent Tracker", null, (s, e) => ShowDash());
         menu.Items.Add(new Forms.ToolStripSeparator());
         showWidget = new Forms.ToolStripMenuItem("Show desktop widget", null, (s, e) => ToggleWidget());
+        shrinks = new Forms.ToolStripMenuItem("Shrink desktop widget until pointed at", null, (s, e) => ToggleShrink());
         showBar = new Forms.ToolStripMenuItem("Show taskbar widget", null, (s, e) => ToggleBar());
+        barShrinks = new Forms.ToolStripMenuItem("Shrink taskbar widget until pointed at", null, (s, e) => ToggleBarShrink());
         onTop = new Forms.ToolStripMenuItem("Keep desktop widget above other windows", null, (s, e) => ToggleOnTop());
         autoStart = new Forms.ToolStripMenuItem("Start with Windows", null, (s, e) => ToggleAutoStart());
-        menu.Items.AddRange(new Forms.ToolStripItem[] { showWidget, showBar, onTop, autoStart, new Forms.ToolStripSeparator() });
+        menu.Items.AddRange(new Forms.ToolStripItem[] { showWidget, shrinks, onTop, showBar, barShrinks, autoStart, new Forms.ToolStripSeparator() });
         menu.Items.Add("Exit", null, (s, e) => { SaveSettings(); quitting = true; app.Shutdown(); });
         menu.Opening += (s, e) =>
         {
-            showWidget.Checked = widget.IsVisible; showBar.Checked = barOn; onTop.Checked = widget.Topmost; autoStart.Checked = AutoStarts;
+            showWidget.Checked = widget.IsVisible; shrinks.Checked = shrink; showBar.Checked = barOn; barShrinks.Checked = barShrink; onTop.Checked = widget.Topmost; autoStart.Checked = AutoStarts;
         };
         tray = new Forms.NotifyIcon { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location), Text = "Agent Tracker", ContextMenuStrip = menu, Visible = true };
         tray.BalloonTipClicked += (s, e) => { if (alerted.Source.Link != null) Open(alerted); else ShowDash(); };
@@ -445,6 +459,8 @@ static class Program
         ShowOptions();
     }
     static void ToggleWidget() { ShowWidget(!widget.IsVisible); SaveSettings(); ShowOptions(); }
+    static void ToggleShrink() { shrink = !shrink; Fit(true); SaveSettings(); ShowOptions(); }
+    static void ToggleBarShrink() { barShrink = !barShrink; PlaceBar(); SaveSettings(); ShowOptions(); }
     static void ToggleBar() { barOn = !barOn; PlaceBar(); Refresh(); SaveSettings(); ShowOptions(); }
     static void Restyle() { Look(); SaveSettings(); ShowOptions(); }
     static Color? PickColor(Color now)
@@ -461,6 +477,8 @@ static class Program
         Find<CheckBox>(dash, "WidgetOnTop").IsChecked = widget.Topmost;
         Find<CheckBox>(dash, "WidgetAutoStart").IsChecked = AutoStarts;
         Find<CheckBox>(dash, "WidgetInTaskbar").IsChecked = barOn;
+        Find<CheckBox>(dash, "WidgetShrinks").IsChecked = shrink;
+        Find<CheckBox>(dash, "TaskbarShrinks").IsChecked = barShrink;
         ((RadioButton)Find<Panel>(dash, "Looks").Children[look]).IsChecked = true;
         ((RadioButton)Find<Panel>(dash, "Tints").Children[tint == null ? 0 : 1]).IsChecked = true;
         Find<Slider>(dash, "WidgetOpacity").Value = strength;
@@ -472,7 +490,7 @@ static class Program
 
     static void SetUpWidget()
     {
-        double left = SystemParameters.WorkArea.Right - widget.Width - 24, top = SystemParameters.WorkArea.Top + 24;
+        double left = SystemParameters.WorkArea.Right - FullWidth - 24, top = SystemParameters.WorkArea.Top + 24;
         bool shown = true;
         try
         {
@@ -481,27 +499,37 @@ static class Program
             widget.Topmost = v[2] == "1"; shown = v[3] == "1";
             barOn = v[4] == "1"; look = Math.Max(0, Math.Min(3, int.Parse(v[5]))); strength = Math.Max(0, Math.Min(100, int.Parse(v[6])));
             if (v[7] != "") tint = (Color)ColorConverter.ConvertFromString(v[7]);
+            shrink = v[8] == "1"; barShrink = v[9] == "1";
         }
         catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is FormatException || e is OverflowException || e is IndexOutOfRangeException)) throw; } // first run or damaged: defaults
         // A monitor may have been unplugged since.
-        widget.Left = Math.Max(SystemParameters.VirtualScreenLeft, Math.Min(left, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - widget.Width));
-        widget.Top = Math.Max(SystemParameters.VirtualScreenTop, Math.Min(top, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 120));
+        spot.X = Math.Max(SystemParameters.VirtualScreenLeft, Math.Min(left, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - FullWidth));
+        spot.Y = Math.Max(SystemParameters.VirtualScreenTop, Math.Min(top, SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 120));
         widget.SourceInitialized += (s, e) =>
         {
             var h = new WindowInteropHelper(widget).Handle;
             SetWindowLongPtr(h, -20, (IntPtr)((long)GetWindowLongPtr(h, -20) | 0x80)); // tool window: not in Alt+Tab
             SetWindowLongPtr(h, -8, FindWindow("Progman", null)); // owned by the desktop, so "Show desktop" should leave it visible
             HwndSource.FromHwnd(h).AddHook(StayDown);
-            Glass();
+            Glass(widget);
         };
         widget.MouseLeftButtonDown += (s, e) =>
         {
             var on = e.OriginalSource as FrameworkElement;
             var row = on == null ? null : on.DataContext as Row;
-            if (e.ClickCount != 2) { widget.DragMove(); SaveSettings(); }
+            if (e.ClickCount != 2) 
+            {
+                Fit(false); // no animation may fight the drag
+                var from = new Point(widget.Left, widget.Top);
+                dragging = true;
+                try { widget.DragMove(); } finally { dragging = false; }
+                spot.Offset(widget.Left - from.X, widget.Top - from.Y);
+                SaveSettings();
+            }
             else if (row != null && row.Source.Link != null) Open(row);
             else ShowDash();
         };
+        OnHover(widget, () => { if (shrink) Fit(true); });
         widget.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
         widget.Closing += (s, e) => { if (!quitting) { e.Cancel = true; ToggleWidget(); } };
         Look();
@@ -512,6 +540,14 @@ static class Program
 
     static void SetUpBar()
     {
+        card = (Window)Xaml("Widget.xaml");
+        card.Topmost = true;
+        card.SourceInitialized += (s, e) => { StayInactive(card); Glass(card); };
+        card.MouseLeftButtonUp += (s, e) => ShowDash();
+        card.MouseRightButtonUp += (s, e) => tray.ContextMenuStrip.Show(Forms.Cursor.Position);
+        Find<Border>(card, "Frame").ToolTip = null;
+        OnHover(card, ShowCard);
+        Look();
         // The taskbar does not say when its icons change, the screen changes or Explorer restarts.
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         t.Tick += (s, e) => PlaceBar();
@@ -519,6 +555,32 @@ static class Program
         // Asking the taskbar can take a while, so not on the window's own thread.
         new Thread(() => { while (true) { if (barOn) MeasureButtons(); Thread.Sleep(1000); } }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
     }
+
+    // Not in Alt+Tab, never takes the focus.
+    static void StayInactive(Window w)
+    {
+        var h = new WindowInteropHelper(w).Handle;
+        SetWindowLongPtr(h, -20, (IntPtr)((long)GetWindowLongPtr(h, -20) | 0x08000080));
+    }
+
+    // Opens above the taskbar widget while the pointer is on either of them.
+    static void ShowCard()
+    {
+        Box b;
+        if (view == null || !GetWindowRect(barOwner, out b)) { HideCard(); return; }
+        bool open = barShrink && bar.IsVisible && (bar.IsMouseOver || card.IsMouseOver);
+        if (!open && !card.IsVisible) return;
+        new WindowInteropHelper(card).EnsureHandle();
+        double scale = Scale(card);
+        // It touches the taskbar, so the pointer can move from one to the other.
+        var closed = new Rect(Math.Max(0, trayStart / scale - FullWidth), b.Top / scale - 1, FullWidth, 1);
+        if (!open) { Glide(card, closed, true, HideCard); return; }
+        ShowAt(card, closed);
+        FillWidget(card, view.Count(State.NeedsYou), view.Count(State.Working));
+        double high = Natural(card, Find<FrameworkElement>(card, "Full")).Height;
+        Glide(card, new Rect(closed.X, b.Top / scale - high, FullWidth, high), true, null);
+    }
+    static void HideCard() { StopGlide(card); card.Hide(); }
 
     static void MeasureButtons()
     {
@@ -556,18 +618,15 @@ static class Program
         bool show = barOn && task != IntPtr.Zero && GetWindowRect(task, out t)
             && t.Right - t.Left > t.Bottom - t.Top
             && !(SHQueryUserNotificationState(out state) == 0 && state >= 2 && state <= 4); // a full-screen app, game or presentation
-        if (!show) { if (bar != null) bar.Hide(); return; }
+        if (!show) { if (bar != null) bar.Hide(); HideCard(); return; }
         if (bar == null || barOwner != task) // a restarted Explorer takes the old window down with it
         {
             if (bar != null) bar.Close();
             bar = (Window)Xaml("Taskbar.xaml");
             barOwner = task;
             new WindowInteropHelper(bar).Owner = task; // stays above the taskbar, also after a click on it
-            bar.SourceInitialized += (s, e) =>
-            {
-                var b = new WindowInteropHelper((Window)s).Handle;
-                SetWindowLongPtr(b, -20, (IntPtr)((long)GetWindowLongPtr(b, -20) | 0x08000080)); // not in Alt+Tab, never takes the focus
-            };
+            bar.SourceInitialized += (s, e) => StayInactive((Window)s);
+            OnHover(bar, ShowCard);
             // An auto-hiding taskbar slides, and the widget has to slide along.
             if (barHook != IntPtr.Zero) UnhookWinEvent(barHook);
             uint process, taskThread = GetWindowThreadProcessId(task, out process);
@@ -585,7 +644,7 @@ static class Program
         var frame = Find<Border>(bar, "Frame");
         double scale = HwndSource.FromHwnd(h).CompositionTarget.TransformToDevice.M11, room = (double)trayStart - buttonsEnd - 8;
         bool waiting = Find<TextBlock>(bar, "Needs").Text != "0", fits = false;
-        for (int size = 0; size < 3 && !fits; size++)
+        for (int size = barShrink ? 1 : 0; size < 3 && !fits; size++)
         {
             Find<UIElement>(bar, "Today").Visibility = size == 0 ? Visibility.Visible : Visibility.Collapsed;
             Find<UIElement>(bar, "NeedsPart").Visibility = size < 2 || waiting ? Visibility.Visible : Visibility.Collapsed;
@@ -594,14 +653,122 @@ static class Program
             frame.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             fits = frame.DesiredSize.Width * scale <= room;
         }
-        if (!fits) { bar.Hide(); return; }
+        if (!fits) { bar.Hide(); HideCard(); return; }
+        ToolTipService.SetIsEnabled(frame, !barShrink); // the card says the same
         int wide = (int)Math.Ceiling(frame.DesiredSize.Width * scale), high = (int)Math.Ceiling(frame.DesiredSize.Height * scale);
         // Before showing it, so it never appears anywhere else first.
         SetWindowPos(h, IntPtr.Zero, trayStart - wide - 4, t.Top + (t.Bottom - t.Top - high) / 2, wide, high, 0x14);
         bar.Show();
     }
 
-    static void ShowWidget(bool show) { if (show) { widget.Show(); Sink(); Refresh(); } else widget.Hide(); }
+    // A short wait, so passing over it does nothing and resizing under the pointer does not flicker.
+    static void OnHover(Window w, Action then)
+    {
+        var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        wait.Tick += (s, e) => { wait.Stop(); then(); };
+        MouseEventHandler moved = (s, e) => { wait.Stop(); wait.Start(); };
+        w.MouseEnter += moved;
+        w.MouseLeave += moved;
+    }
+
+    static void ShowWidget(bool show)
+    {
+        if (!show) { StopGlide(widget); widget.Hide(); return; }
+        ShowAt(widget, new Rect(spot.X, spot.Y, 1, 1));
+        Fit(false);
+        Sink();
+        Refresh();
+    }
+
+    // Shown tiny and then grown, so the glass is never seen in some other size first.
+    static void ShowAt(Window w, Rect at)
+    {
+        if (w.IsVisible) return;
+        new WindowInteropHelper(w).EnsureHandle();
+        Glide(w, at, false, null);
+        w.Show();
+    }
+
+    // Full size, or only the three counts while nobody points at it.
+    static void Fit(bool smooth)
+    {
+        if (dragging || !widget.IsVisible) return;
+        bool small = shrink && !widget.IsMouseOver;
+        FrameworkElement less = Find<FrameworkElement>(widget, "Small"), full = Find<FrameworkElement>(widget, "Full");
+        less.Visibility = shrink ? Visibility.Visible : Visibility.Collapsed;
+        full.IsHitTestVisible = !small;
+        Fade(less, small ? 1 : 0, smooth);
+        Fade(full, small ? 0 : 1, smooth);
+        var size = Natural(widget, small ? less : full);
+        var to = new Rect(spot, size);
+        if (shrink)
+        {
+            double scale = Scale(widget), middle = spot.X + FullWidth / 2;
+            var area = Forms.Screen.FromPoint(new System.Drawing.Point((int)(middle * scale), (int)(spot.Y * scale))).WorkingArea;
+            // Shrinks towards the nearest side, and opens upwards when there is no room below.
+            bool right = middle * scale > area.Left + area.Width / 2;
+            less.HorizontalAlignment = full.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            if (small) { if (right) to.X = spot.X + FullWidth - size.Width; }
+            else to.Y = Math.Min(spot.Y, Math.Max(area.Top / scale, area.Bottom / scale - size.Height));
+        }
+        Glide(widget, to, smooth, null);
+    }
+
+    static double Scale(Window w) { return HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).CompositionTarget.TransformToDevice.M11; }
+
+    // How big the window should be to show this part of it, whatever size it is now.
+    static Size Natural(Window w, FrameworkElement part)
+    {
+        w.UpdateLayout();
+        part.InvalidateMeasure();
+        part.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = part.DesiredSize;
+        part.InvalidateMeasure();
+        ((UIElement)part.Parent).InvalidateMeasure();
+        var f = Find<Border>(w, "Frame");
+        return new Size(size.Width + f.Padding.Left + f.Padding.Right + 2, size.Height + f.Padding.Top + f.Padding.Bottom + 2);
+    }
+
+    static void Fade(UIElement part, double to, bool smooth)
+    {
+        part.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(smooth && SystemParameters.ClientAreaAnimation ? 180 : 0)));
+    }
+
+    static void StopGlide(Window w)
+    {
+        EventHandler old;
+        if (gliding.TryGetValue(w, out old)) { CompositionTarget.Rendering -= old; gliding.Remove(w); }
+    }
+
+    // Moves and resizes in one step per frame. WPF's own animations change one side at a time, which shakes.
+    static void Glide(Window w, Rect to, bool smooth, Action done)
+    {
+        StopGlide(w);
+        var h = new WindowInteropHelper(w).Handle;
+        double scale = Scale(w);
+        int x = (int)Math.Round(to.X * scale), y = (int)Math.Round(to.Y * scale), right = (int)Math.Ceiling(to.Right * scale), bottom = (int)Math.Ceiling(to.Bottom * scale);
+        Box b;
+        GetWindowRect(h, out b);
+        if (!smooth || !SystemParameters.ClientAreaAnimation || b.Left == x && b.Top == y && b.Right == right && b.Bottom == bottom)
+        {
+            SetWindowPos(h, IntPtr.Zero, x, y, right - x, bottom - y, 0x14);
+            if (done != null) done();
+            return;
+        }
+        var clock = Stopwatch.StartNew();
+        EventHandler step = (s, e) =>
+        {
+            double p = Math.Min(1, clock.ElapsedMilliseconds / 220.0), k = 1 - Math.Pow(1 - p, 3); // fast at first, then settles
+            Func<int, int, int> at = (from, end) => (int)Math.Round(from + (end - from) * k);
+            int l = at(b.Left, x), t = at(b.Top, y);
+            SetWindowPos(h, IntPtr.Zero, l, t, at(b.Right, right) - l, at(b.Bottom, bottom) - t, 0x14);
+            if (p < 1) return;
+            StopGlide(w);
+            if (done != null) done();
+        };
+        gliding[w] = step;
+        CompositionTarget.Rendering += step;
+    }
 
     static void Sink()
     {
@@ -625,7 +792,7 @@ static class Program
         try
         {
             Directory.CreateDirectory(Data);
-            File.WriteAllText(SettingsFile, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4};{5};{6};{7}", widget.Left, widget.Top, widget.Topmost ? 1 : 0, widget.IsVisible ? 1 : 0, barOn ? 1 : 0, look, strength, tint));
+            File.WriteAllText(SettingsFile, string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4};{5};{6};{7};{8};{9}", spot.X, spot.Y, widget.Topmost ? 1 : 0, widget.IsVisible ? 1 : 0, barOn ? 1 : 0, look, strength, tint, shrink ? 1 : 0, barShrink ? 1 : 0));
         }
         catch (IOException) { } catch (UnauthorizedAccessException) { } // only the widget settings are lost
     }
